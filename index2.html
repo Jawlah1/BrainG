@@ -2060,6 +2060,27 @@ body.theme-4 .char-badge{color:#111;}
 body.theme-5{--gold-t:#0c855d;}
 body.theme-5 .char-badge{color:#111;}
 body.theme-7{--gold-t:#c53771;}
+
+/* ===================== v52 ===================== */
+/* the round's points: just the number, above the total */
+.sh-pl .g,.sh-pl > .g{background:none;border:0;border-radius:0;padding:0;color:var(--gain);font-weight:900;white-space:nowrap;}
+.sh-board.tv .g{font-size:1.1em;line-height:1.1;bottom:calc(100% + var(--ph)*.13);}
+.sh-board.tv.gains{gap:calc(var(--ph)*.72) 2.4vw;margin-top:calc(4vh + var(--ph)*.3);}
+.sh-board.list .g{font-size:19px;line-height:1.1;top:-29px;}
+.sh-board.list.gains{gap:32px;padding-top:32px;}
+/* winner screen, display: as big as the room allows (fitWinnerBoard sets --ph and the columns) */
+.is-host .winner-screen > .winner-board{display:grid;justify-content:start;justify-items:stretch;gap:calc(var(--ph)*.4) calc(var(--ph)*.5);font-size:calc(var(--ph)*.42);width:var(--bw,100%);margin-top:3vh;}
+.is-host .winner-board li{max-width:none;min-width:0;} .is-host .winner-board.measure li{width:max-content;}
+.is-host .winner-board .sh-pl{width:100%;padding-inline-end:.7em;gap:.5em;} .is-host .winner-board .sh-pl .n,.is-host .winner-board .sh-pl .n.lg{flex:1 1 auto;text-align:center;}
+.is-host .winner-board .sh-pl .r{font-size:.8em;}
+body{--gain:#2ecc71;}
+body.theme-1{--gain:#2ecc71;}
+body.theme-2{--gain:#2ecc71;}
+body.theme-3{--gain:#0d7337;}
+body.theme-4{--gain:#0d7337;}
+body.theme-5{--gain:#0d7337;}
+body.theme-6{--gain:#2ecc71;}
+body.theme-7{--gain:#0d7337;}
 </style>
 </head>
 <body>
@@ -5856,8 +5877,8 @@ function renderBoard(box, g, o){
     var rk = String(i + 1 + (o.from || 0));
     if(li._r.textContent !== rk) li._r.textContent = rk;
     var gn = o.gain ? o.gain[p.id] : null;
-    li._g.classList.toggle('hidden', gn == null); li._g.classList.toggle('zero', !gn);
-    if(gn != null) li._g.textContent = (gn < 0 ? '−' : '+') + Math.abs(gn);
+    li._g.classList.toggle('hidden', !gn);   // (nothing gained: no number)
+    if(gn) li._g.textContent = (gn < 0 ? '−' : '+') + Math.abs(gn);
     if(li._v !== r.s || !li._s.firstChild.textContent) countTile(li, r.s, o.animate ? 900 : 0);
     order.push(li);
   });
@@ -7256,23 +7277,59 @@ function hashStr(s){
   return h;
 }
 var CUP_FILE = 'win_cup.webp';
-(new Image()).src = ASSET_BASE + CUP_FILE;
+// the trophy is fetched once when the page opens and kept in memory (the browser's own copy expires
+// after 5 minutes, so a plain preload would be downloaded again on the winner screen)
+var cupImg = { url:null, busy:false, keep:null };
+function cupLoad(){
+  if(cupImg.url || cupImg.busy) return;
+  cupImg.busy = true;
+  fetch(ASSET_BASE + CUP_FILE).then(function(r){ if(!r.ok) throw 0; return r.blob(); }).then(function(b){
+    cupImg.url = URL.createObjectURL(b);
+    cupImg.keep = new Image(); cupImg.keep.src = cupImg.url;
+    if(cupImg.keep.decode) cupImg.keep.decode().catch(function(){});
+  }).catch(function(){}).then(function(){ cupImg.busy = false; });
+}
+cupLoad();
+setInterval(cupLoad, 10000);   // (does nothing once it is here)
 // --cy: the middle of the drawn character (not of its box), so it stands right on the middle of the rays
 function winnerCharHtml(key){
   var f = charFile(key, 'happy', true);
   return '<div class="winner-char" style="--cy:'+((charHeadTop(key, 'happy', f) + 100)/2).toFixed(1)+'%"><img alt="" draggable="false" src="'+charFileUrl(f)+'" style="'+charImgCss(key, 'happy', f)+'"></div>';
 }
-// the display: the plates are as wide as their names; many players = smaller plates until all fit
+// the display: the biggest plates that fit the free space, up to a limit. Every plate is as wide as
+// its name needs (up to a limit, then the name's font shrinks); plates in one column share a width.
+// All sizes follow --ph, so each plate is measured once and the best number of columns is worked out.
+var WB_MAX = 10, WB_MIN = 2.6, WB_REST = 2.4;   // plate height in vh; what a plate needs besides the name (x height)
 function fitWinnerBoard(){
   if(!app.isHost) return;
-  var s = els.winnerScreen, b = s.querySelector('.winner-board'); if(!b || !b.childElementCount) return;
-  if(b.childElementCount > 16){ var nm = s.querySelector('.winner-name'); if(nm) nm.style.fontSize = Math.floor(parseFloat(getComputedStyle(nm).fontSize)*.62)+'px'; }
-  for(var ph = 6.4; ph >= 2.6; ph -= .4){
-    b.style.setProperty('--ph', ph.toFixed(1)+'vh');
-    if(s.scrollHeight <= s.clientHeight + 1 && b.offsetTop + b.offsetHeight < s.clientHeight - 10) break;
-  }
-  Array.prototype.forEach.call(b.children, function(li){ li._fit = null; });
-  fitNames(b, Array.prototype.slice.call(b.children));
+  var s = els.winnerScreen, b = s.querySelector('.winner-board'), n = b ? b.childElementCount : 0; if(!n || !b.offsetHeight) return;
+  var H = s.clientHeight, vh = H/100, nm = s.querySelector('.winner-name'), cap = H*.17*(n > 20 ? .45 : n > 12 ? .6 : n > 7 ? .8 : 1);
+  if(nm && parseFloat(getComputedStyle(nm).fontSize) > cap) nm.style.fontSize = Math.floor(cap)+'px';
+  var lis = Array.prototype.slice.call(b.children), GAP_X = .5, GAP_Y = .4;
+  lis.forEach(function(li){ li._fit = null; li._n.style.fontSize = ''; });
+  b.style.setProperty('--ph', '10vh'); b.classList.add('measure');
+  var need = lis.map(function(li){ return (li.offsetWidth + 2)/(10*vh); });
+  b.classList.remove('measure');
+  var top = Infinity, end = 0;                               // the block above the plates
+  ['.winner-sub','.winner-name','.winner-points','.winner-song'].forEach(function(q){
+    var e = s.querySelector(q); if(!e || !e.offsetHeight) return;
+    top = Math.min(top, e.offsetTop); end = Math.max(end, e.offsetTop + e.offsetHeight);
+  });
+  var freeH = H*.915 - Math.max(0, end - top) - 5*vh, freeW = b.clientWidth, all = [], best = 0;
+  // widest plate allowed: try a few limits, and weigh the plates' size against the smallest name in them
+  [4.6, 5.2, 5.8, 6.4].forEach(function(maxW){
+    for(var c = 1; c <= Math.min(n, 6); c++){
+      var w = []; need.forEach(function(x, i){ w[i % c] = Math.max(w[i % c] || 0, Math.min(maxW, x)); });
+      var rows = Math.ceil(n/c), sum = w.reduce(function(x, y){ return x + y; }, 0) + GAP_X*(c - 1);
+      var ph = Math.min(WB_MAX*vh, freeW/sum, freeH/(rows*(1 + GAP_Y) - GAP_Y)), small = 1;
+      need.forEach(function(x, i){ if(x > w[i % c]) small = Math.min(small, (w[i % c] - WB_REST)/(x - WB_REST)); });
+      all.push({ ph:ph, w:w, c:c, v:ph*(1 + 1.5*small) }); best = Math.max(best, ph*(1 + 1.5*small));
+    }
+  });
+  var pick = all.filter(function(a){ return a.v >= best*.9; }).sort(function(a, b){ return b.c - a.c || b.v - a.v; })[0], P = Math.max(WB_MIN*vh, pick.ph);   // (about equal: fewer rows)
+  b.style.setProperty('--ph', P.toFixed(2)+'px');
+  b.style.gridTemplateColumns = pick.w.map(function(x){ return (x*P).toFixed(1)+'px'; }).join(' ');
+  fitNames(b, lis);
 }
 function buildWinnerScreenStatic(g){
   var winner = findPlayer(g.winnerId);
@@ -7284,7 +7341,7 @@ function buildWinnerScreenStatic(g){
   els.winnerScreen.innerHTML =
     '<div class="fx-layer" id="winner-fx-layer"></div>' +
     '<div class="emoji-burst-layer" id="winner-burst-layer"></div>' +
-    '<div class="winner-trophy"><img alt="" src="'+ASSET_BASE+CUP_FILE+'"></div>' +
+    '<div class="winner-trophy"><img alt="" decoding="sync" src="'+(cupImg.url || ASSET_BASE + CUP_FILE)+'"></div>' +
     ((g.mode === 'interactive' && winner && CHARS[winner.character]) ? winnerCharHtml(winner.character) : '') +
     '<div class="winner-name">'+(winner?escapeHtml(winner.name):'')+'</div>' +
     '<div class="winner-sub">'+(isMeWinner?'مبروك! أنت الفائز':'تهانينا للفائز')+'</div>' +
