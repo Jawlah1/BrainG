@@ -1,0 +1,13 @@
+{
+  "id": "./index5.html",
+  "name": "ألعاب العقل 5",
+  "short_name": "ألعاب العقل 5",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index5.html",
+  "scope": "./index5.html",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [{ "src": "https://raw.githubusercontent.com/Jawlah1/RandFiles/main/Brain_Logo.png", "sizes": "512x512", "type": "image/png" }]
+}

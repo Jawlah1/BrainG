@@ -1,0 +1,13 @@
+{
+  "id": "./index2.html",
+  "name": "ألعاب العقل 2",
+  "short_name": "ألعاب العقل 2",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index2.html",
+  "scope": "./index2.html",
+  "display": "standalone",
+  "background_color": "#0b1026",
+  "theme_color": "#0b1026",
+  "icons": [{ "src": "https://raw.githubusercontent.com/Jawlah1/RandFiles/main/Brain_Logo.png", "sizes": "512x512", "type": "image/png" }]
+}
