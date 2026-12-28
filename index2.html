@@ -4447,7 +4447,7 @@ function playSoundNow(key){
 //     and retried when the context resumes or on the very next tap on the iPad;
 //  3. if the clip hadn't fully arrived yet the win was silent -> it now plays as soon as
 //     the clip finishes arriving, while the winner screen is still up.
-// Only the first VICTORY_CLIP_MAX_SECONDS are kept decoded, so several long songs can't
+// Only the first VICTORY_CLIP_MAX_SECONDS are kept decoded (the rest: playWholeSong), so several long songs can't
 // exhaust the iPad's memory (which made decoding fail).
 var VICTORY_CLIP_MAX_SECONDS = 90;
 var pendingVictory = null; // { playerId } - a win whose music hasn't started yet
@@ -4496,7 +4496,7 @@ function prepareVictoryClip(playerId, arrayBuffer, mime, onDone){
   var entry = { status:'decoding', buffer:null, url:null, mime:mime };
   // keep a Blob URL too (cheap - just references the bytes): it's the second way to play
   // the clip if Web Audio is blocked at the moment of the win.
-  try{ entry.url = URL.createObjectURL(new Blob([arrayBuffer], {type: mime || 'audio/mpeg'})); }catch(e){}
+  try{ entry.blob = new Blob([arrayBuffer], {type: mime || 'audio/mpeg'}); entry.url = URL.createObjectURL(entry.blob); }catch(e){}
   localVictoryAudio[playerId] = entry;
   function finish(ok){
     if(localVictoryAudio[playerId] !== entry) return; // superseded by a newer upload
@@ -4519,7 +4519,7 @@ function prepareVictoryClip(playerId, arrayBuffer, mime, onDone){
   var ctx = getAudioCtx();
   if(!ctx){ fallbackToElement(); return; }
   var done = false;
-  function onDecoded(decoded){ if(done) return; done = true; entry.buffer = trimAudioBuffer(ctx, decoded); finish(true); }
+  function onDecoded(decoded){ if(done) return; done = true; entry.buffer = trimAudioBuffer(ctx, decoded); entry.cut = entry.buffer !== decoded; finish(true); }
   function onFail(){ if(done) return; done = true; fallbackToElement(); }
   try{
     // both callback + promise forms: older WebKit only supports callbacks
@@ -4527,13 +4527,47 @@ function prepareVictoryClip(playerId, arrayBuffer, mime, onDone){
     if(p && p.then) p.then(onDecoded, onFail);
   }catch(e){ onFail(); }
 }
+// The whole song, then again from the start. Only the opening of each player's song is kept decoded
+// (entry.buffer); when someone wins, that opening starts at once, their whole song is decoded from the
+// file meanwhile, and takes over at the very same point - so just one full song is ever in memory.
+function playWholeSong(entry){
+  var ctx = getAudioCtx(), ses = victoryAudioSession, token = ses.token;
+  if(!ctx) return false;
+  function make(buf){ var s = ctx.createBufferSource(); s.buffer = buf; s.connect(ctx.destination); return s; }
+  function live(){ return token === victoryAudioSession.token; }
+  try{
+    var first = make(entry.buffer), t0 = ctx.currentTime + .05, taken = false;
+    first.loop = !entry.cut;
+    first.start(t0);
+    ses.sources.push(first);
+  }catch(e){ return false; }
+  if(!entry.cut) return true;
+  first.onended = function(){        // the full song isn't ready (or can't be decoded): go on from the file itself
+    if(taken || !live()) return;
+    taken = true;
+    if(!startVictoryClip(entry, true)) return;
+    var el = getVictoryEl(), at = Math.max(0, entry.buffer.duration - 2);
+    function seek(){ el.removeEventListener('loadedmetadata', seek); try{ el.currentTime = at; }catch(e){} }
+    if(el.readyState >= 1) seek(); else el.addEventListener('loadedmetadata', seek);
+  };
+  new Response(entry.blob).arrayBuffer().then(function(bytes){
+    if(!live() || taken) return null;
+    return new Promise(function(ok, no){ var p = ctx.decodeAudioData(bytes, ok, no); if(p && p.then) p.then(ok, no); });
+  }).then(function(full){
+    if(!full || !live() || taken) return;
+    var at = ctx.currentTime + .15;
+    if(at > t0 + entry.buffer.duration - 2.2) return;      // (too late: the opening is already fading out)
+    var rest = make(full);
+    rest.loop = true;
+    rest.start(at, at - t0);
+    taken = true;
+    first.stop(at);
+    ses.sources.push(rest);
+  }).catch(function(){});
+  return true;
+}
 function startVictoryClip(entry, forceElement){
-  if(entry.buffer && !forceElement){
-    var src = playBuffer(entry.buffer);
-    if(src){ src.loop = true;   // over and over until the leader goes back to the lobby
-      victoryAudioSession.sources.push(src); return true; }
-    return false;
-  }
+  if(entry.buffer && !forceElement) return playWholeSong(entry);
   if(entry.url){
     var el = getVictoryEl();
     if(!el) return false;
