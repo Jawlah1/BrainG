@@ -803,7 +803,7 @@ body{ --present:#c79a2b; --absent-bg:rgba(128,128,128,.42); }
 .char-sprite .cs-shadow{position:absolute;left:14%;right:14%;bottom:-4%;height:11%;border-radius:50%;
   background:radial-gradient(ellipse at center, rgba(0,0,0,.5), rgba(0,0,0,0) 70%);}
 @keyframes cs-breathe{0%,100%{transform:scale(1,1);}50%{transform:scale(.985,1.02);}}
-.char-sprite.st-happy .cs-body{animation:cs-hop .5s ease-in-out infinite;}
+.char-sprite.st-happy .cs-body,.char-sprite.st-vectory .cs-body{animation:cs-hop .5s ease-in-out infinite;}
 @keyframes cs-hop{0%,100%{transform:translateY(0) scale(1,1);}40%{transform:translateY(-9%) scale(.97,1.04);}80%{transform:translateY(0) scale(1.05,.95);}}
 .char-sprite.st-scared .cs-body{animation:cs-shiver .09s linear infinite;}
 .char-sprite.st-scared .cs-body img{filter:drop-shadow(0 0 8px rgba(120,180,255,.75)) drop-shadow(0 4px 6px rgba(0,0,0,.35));}
@@ -5615,6 +5615,9 @@ function clientHandleMessage(msg){
   } else if(msg.t === 'char-voice'){
     // the display passed a character's voice to this phone (it was busy with another one)
     if(typeof msg.url === 'string' && msg.url.indexOf(ASSET_BASE) === 0) voicePlayNow(msg.url);
+  } else if(msg.t === 'char-say'){
+    // my character is speaking: the picture of that sentence
+    if(typeof msg.img === 'string' && msg.ms > 0) charSayStart(app.myPlayerId, msg.img, Math.min(msg.ms, 15000));
   } else if(msg.t === 'time-sync-reply'){
     applyTimeSyncReply(msg);
   } else if(msg.t === 'victory-audio-chunk-relay'){
@@ -7380,9 +7383,9 @@ function cupLoad(){
 cupLoad();
 setInterval(cupLoad, 10000);   // (does nothing once it is here)
 // --cy: the middle of the drawn character (not of its box), so it stands right on the middle of the rays
-function winnerCharHtml(key){
-  var f = charFile(key, 'happy', true);
-  return '<div class="winner-char" style="--cy:'+((charHeadTop(key, 'happy', f) + 100)/2).toFixed(1)+'%"><img alt="" draggable="false" src="'+charFileUrl(f)+'" style="'+charImgCss(key, 'happy', f)+'"></div>';
+function winnerCharHtml(key, img){
+  var f = img || charFile(key, 'vectory', true);
+  return '<div class="winner-char" style="--cy:'+((charHeadTop(key, 'vectory', f) + 100)/2).toFixed(1)+'%"><img alt="" draggable="false" src="'+charFileUrl(f)+'" style="'+charImgCss(key, 'vectory', f)+'"></div>';
 }
 // the display: the biggest plates that fit the free space, up to a limit. Every plate is as wide as
 // its name needs (up to a limit, then the name's font shrinks); plates in one column share a width.
@@ -7430,7 +7433,7 @@ function buildWinnerScreenStatic(g){
     '<div class="fx-layer" id="winner-fx-layer"></div>' +
     '<div class="emoji-burst-layer" id="winner-burst-layer"></div>' +
     '<div class="winner-trophy"><img alt="" decoding="sync" src="'+(cupImg.url || ASSET_BASE + CUP_FILE)+'"></div>' +
-    ((g.mode === 'interactive' && winner && CHARS[winner.character]) ? winnerCharHtml(winner.character) : '') +
+    ((g.mode === 'interactive' && winner && CHARS[winner.character]) ? winnerCharHtml(winner.character, g.celebration && g.celebration.img) : '') +
     '<div class="winner-name">'+(winner?escapeHtml(winner.name):'')+'</div>' +
     '<div class="winner-sub">'+(isMeWinner?'مبروك! أنت الفائز':'تهانينا للفائز')+'</div>' +
     '<div class="winner-points">'+(winner ? Math.round(winner.score) : 0)+' <small>نقطة</small></div>' +
@@ -9078,29 +9081,59 @@ function renderWordsPlayer(){
 
 
 // ===================== CHARACTERS (interactive games) =====================
-// 12 chibi anime characters, 6 poses each (images in the RandFiles repo). Every player picks
+// 20 characters of our own (images in the RandFiles repo, folder characters). Every player picks
 // one when the interactive games start; it stands in for their marker on the display, reacts
 // to what happens in the game (and on the player's own phone), with its own sound effects.
-var CHAR_KEYS = ["luffy","zoro","naruto","sakura","kakashi","goku","vegeta","conan","haibara","kaito_kid","levi","mikasa","killua"];
-var CHAR_NAMES = { luffy:'لوفي', zoro:'زورو', naruto:'ناروتو', sakura:'ساكورا', kakashi:'كاكاشي', goku:'غوكو',
-  vegeta:'فيجيتا', conan:'كونان', haibara:'هايبارا', kaito_kid:'كايتو كيد', levi:'ليفاي', mikasa:'ميكاسا', killua:'كيلوا' };
-var CHAR_STATES = ['normal','happy','sad','angry','scared','fallen'];
+var CHAR_KEYS = ["kenzo","kuroha","ryota","raiki","yahiro","shoma","akaya","kageto","ginji","reiji","naoki","kishiro","arashi","hoshimi","sayuri","momiji","hayami","misaki","hibiki","rikka"];
+var CHAR_NAMES = { kenzo:'كينزو', kuroha:'كوروها', ryota:'ريوتا', raiki:'رايكي', yahiro:'ياهيرو', shoma:'شوما', akaya:'أكايا',
+  kageto:'كاغيتو', ginji:'غينجي', reiji:'ريجي', naoki:'ناوكي', kishiro:'كيشيرو', arashi:'أراشي', hoshimi:'هوشيمي',
+  sayuri:'سايوري', momiji:'موميجي', hayami:'هايامي', misaki:'ميساكي', hibiki:'هيبيكي', rikka:'ريكا' };
+var CHAR_STATES = ['normal','pick','happy','sad','angry','scared','pain','fallen','vectory'];
+var CHAR_KINDS = ['pick','happy','sad','angry','scared','pain','lose','vectory'];   // the voices, and the pictures that go with them
 var CHARS = {}; CHAR_KEYS.forEach(function(k){ CHARS[k] = true; });
-// Every image in the repo, read from its name "<character>_<pose><number>.png": the numbered
-// ones are extra versions of the same pose (angry, angry2, angry3 ...) and one of them is
-// picked at random each time the pose shows. Other poses (conan's cool / thinking /
-// case_closed ...) are kept here too, ready for later. ("angy" in a file name = angry.)
-var CHAR_FILES = {"conan":{"angry":["conan_angry"],"case_closed":["conan_case_closed"],"cool":["conan_cool"],"fallen":["conan_fallen"],"happy":["conan_happy"],"normal":["conan_normal"],"sad":["conan_sad"],"scared":["conan_scared"],"thinking":["conan_thinking"]},"goku":{"angry":["goku_angry"],"fallen":["goku_fallen"],"happy":["goku_happy"],"normal":["goku_normal"],"sad":["goku_sad"],"scared":["goku_scared"]},"haibara":{"angry":["haibara_angry"],"fallen":["haibara_fallen"],"happy":["haibara_happy"],"normal":["haibara_normal"],"sad":["haibara_sad"],"scared":["haibara_scared"]},"kaito_kid":{"angry":["kaito_kid_angry","kaito_kid_angry2"],"fallen":["kaito_kid_fallen","kaito_kid_fallen2"],"happy":["kaito_kid_happy"],"normal":["kaito_kid_normal"],"sad":["kaito_kid_sad","kaito_kid_sad2"],"scared":["kaito_kid_scared","kaito_kid_scared2"]},"kakashi":{"angry":["kakashi_angry"],"fallen":["kakashi_fallen"],"happy":["kakashi_happy"],"normal":["kakashi_normal"],"sad":["kakashi_sad"],"scared":["kakashi_scared"]},"killua":{"angry":["killua_angry"],"fallen":["killua_fallen"],"happy":["killua_happy"],"normal":["killua_normal"],"sad":["killua_sad"],"scared":["killua_scared"]},"levi":{"angry":["levi_angry"],"fallen":["levi_fallen"],"happy":["levi_happy"],"normal":["levi_normal"],"sad":["levi_sad"],"scared":["levi_scared"]},"luffy":{"angry":["luffy_angry"],"fallen":["luffy_fallen"],"happy":["luffy_happy"],"normal":["luffy_normal"],"sad":["luffy_sad"],"scared":["luffy_scared"]},"mikasa":{"angry":["mikasa_angry"],"fallen":["mikasa_fallen"],"happy":["mikasa_happy"],"normal":["mikasa_normal"],"sad":["mikasa_sad"],"scared":["mikasa_scared"]},"naruto":{"angry":["naruto_angry"],"fallen":["naruto_fallen"],"happy":["naruto_happy"],"normal":["naruto_normal"],"sad":["naruto_sad"],"scared":["naruto_scared"]},"sakura":{"angry":["sakura_angry"],"fallen":["sakura_fallen"],"happy":["sakura_happy"],"normal":["sakura_normal"],"sad":["sakura_sad"],"scared":["sakura_scared"]},"vegeta":{"angry":["vegeta_angry"],"fallen":["vegeta_fallen"],"happy":["vegeta_happy"],"normal":["vegeta_normal"],"sad":["vegeta_sad"],"scared":["vegeta_scared"]},"zoro":{"angry":["zoro_angy","zoro_angy2","zoro_angy3"],"fallen":["zoro_fallen"],"happy":["zoro_happy","zoro_happy2"],"normal":["zoro_normal","zoro_normal2"],"sad":["zoro_sad"],"scared":["zoro_scared","zoro_scared2","zoro_scared3"]}};
-// per image: [canvas w, canvas h, left, top, right, bottom of the drawn character] (pixels)
-var CHAR_BOX = {"conan_angry":[556,869,66,136,442,808],"conan_case_closed":[556,869,80,144,434,806],"conan_cool":[556,869,76,116,438,808],"conan_fallen":[556,869,2,316,556,768],"conan_happy":[556,869,76,172,446,782],"conan_normal":[556,869,62,118,476,780],"conan_sad":[556,869,64,104,424,808],"conan_scared":[556,869,74,204,516,782],"conan_thinking":[556,869,64,102,416,814],"goku_angry":[556,869,44,140,502,780],"goku_fallen":[556,869,0,478,556,766],"goku_happy":[556,869,106,146,482,778],"goku_normal":[556,869,56,162,494,770],"goku_sad":[556,869,96,286,476,756],"goku_scared":[556,869,126,412,388,776],"haibara_angry":[556,869,132,86,430,764],"haibara_fallen":[556,869,82,550,470,778],"haibara_happy":[556,869,140,76,408,764],"haibara_normal":[556,869,76,52,484,776],"haibara_sad":[556,869,178,138,434,764],"haibara_scared":[556,869,158,134,438,762],"kaito_kid_angry":[556,869,106,172,424,770],"kaito_kid_angry2":[556,869,60,92,452,768],"kaito_kid_fallen":[556,869,10,434,550,844],"kaito_kid_fallen2":[556,869,4,504,552,792],"kaito_kid_happy":[556,869,70,78,432,770],"kaito_kid_normal":[556,869,58,102,488,788],"kaito_kid_sad":[556,869,88,178,398,770],"kaito_kid_sad2":[556,869,54,172,494,774],"kaito_kid_scared":[556,869,156,20,516,772],"kaito_kid_scared2":[556,869,62,6,522,784],"kakashi_angry":[556,869,2,100,500,746],"kakashi_fallen":[556,869,20,486,548,770],"kakashi_happy":[556,869,130,104,420,748],"kakashi_normal":[556,869,150,46,468,752],"kakashi_sad":[556,869,86,196,436,770],"kakashi_scared":[556,869,150,128,472,768],"killua_angry":[556,869,42,24,478,756],"killua_fallen":[556,869,56,286,544,776],"killua_happy":[556,869,36,22,490,756],"killua_normal":[556,869,36,24,476,754],"killua_sad":[556,869,80,58,460,758],"killua_scared":[556,869,68,34,488,762],"levi_angry":[556,869,2,60,538,764],"levi_fallen":[556,869,2,440,552,830],"levi_happy":[556,869,134,40,426,764],"levi_normal":[556,869,114,64,434,766],"levi_sad":[556,869,116,62,400,764],"levi_scared":[556,869,154,76,474,760],"luffy_angry":[556,869,80,154,482,702],"luffy_fallen":[556,869,4,390,554,796],"luffy_happy":[556,869,108,124,478,706],"luffy_normal":[556,869,114,144,450,702],"luffy_sad":[556,869,104,144,462,702],"luffy_scared":[556,869,106,206,456,704],"mikasa_angry":[448,869,52,58,394,834],"mikasa_fallen":[448,869,0,356,446,834],"mikasa_happy":[448,869,42,52,396,832],"mikasa_normal":[448,869,86,24,358,830],"mikasa_sad":[448,869,72,158,366,822],"mikasa_scared":[448,869,62,46,398,832],"naruto_angry":[556,869,80,150,428,712],"naruto_fallen":[556,869,2,434,554,782],"naruto_happy":[556,869,32,50,504,668],"naruto_normal":[556,869,74,112,396,714],"naruto_sad":[556,869,52,166,392,716],"naruto_scared":[556,869,146,168,412,712],"sakura_angry":[556,869,162,66,480,718],"sakura_fallen":[556,869,16,548,544,808],"sakura_happy":[556,869,54,66,482,628],"sakura_normal":[556,869,170,84,372,718],"sakura_sad":[556,869,174,112,372,720],"sakura_scared":[556,869,172,98,378,722],"vegeta_angry":[556,869,88,96,484,744],"vegeta_fallen":[556,869,2,560,556,752],"vegeta_happy":[556,869,138,82,404,726],"vegeta_normal":[556,869,162,130,400,724],"vegeta_sad":[556,869,154,82,386,732],"vegeta_scared":[556,869,148,104,424,718],"zoro_angy":[556,869,52,248,470,688],"zoro_angy2":[556,869,0,342,556,678],"zoro_angy3":[556,869,2,280,556,714],"zoro_fallen":[556,869,64,222,478,714],"zoro_happy":[556,869,26,156,474,690],"zoro_happy2":[556,869,110,138,448,690],"zoro_normal":[556,869,130,92,390,692],"zoro_normal2":[556,869,106,144,402,690],"zoro_sad":[556,869,118,182,506,690],"zoro_scared":[556,869,128,198,470,688],"zoro_scared2":[556,869,116,178,522,694],"zoro_scared3":[556,869,62,158,498,728]};
+// The resting picture is "<character>_normal"; every kind of voice has 4 pictures, "<character>_<kind>-1..4".
+// Each kind has two sentences: pictures 1 and 2 belong to the first one, 3 and 4 to the second (see voiceChoose).
+// A pose shown without a voice takes any of its 4. The pose 'fallen' (out of the round) = the 'lose' pictures.
+var CHAR_FILES = {}, CHAR_BOX = {};
+// width, height of every picture: normal, then the 4 of each kind in the order of CHAR_KINDS
+var CHAR_SIZE = {
+  kenzo:[338,644,328,640,412,642,330,640,334,646,300,640,298,642,298,641,342,647,303,641,286,641,313,637,335,643,521,619,498,600,370,644,465,636,357,638,380,639,392,625,411,627,416,620,437,626,437,558,444,549,328,627,366,634,467,580,459,570,384,648,400,643,470,666,411,660],
+  kuroha:[349,665,396,658,411,680,463,640,461,639,497,654,445,678,308,655,300,665,324,649,338,675,291,643,302,656,452,649,396,679,580,640,570,651,418,648,447,671,410,649,421,661,383,638,379,666,452,648,530,636,504,564,553,577,328,644,383,641,569,680,544,681,414,679,463,691],
+  ryota:[270,678,317,694,316,670,318,700,310,678,367,696,336,672,386,700,353,677,331,690,321,666,327,680,333,656,418,678,428,668,369,682,366,667,312,696,302,684,414,679,433,644,349,672,322,678,424,599,418,563,360,600,364,591,570,593,574,527,347,701,353,687,414,642,411,675],
+  raiki:[243,655,377,625,400,625,374,649,374,664,303,652,291,657,298,652,301,667,335,526,345,538,313,628,302,633,396,649,459,667,515,635,545,613,382,642,343,644,360,626,351,651,462,646,496,629,563,437,593,345,281,666,285,673,628,355,616,333,387,664,393,677,428,651,434,662],
+  yahiro:[317,713,423,701,433,711,350,698,345,695,334,701,385,711,452,711,381,710,363,657,372,664,371,665,371,665,492,701,468,711,484,733,488,736,370,701,402,709,383,709,383,706,324,701,346,701,540,628,539,629,446,701,462,709,346,704,353,705,415,761,470,778,504,714,518,714],
+  shoma:[388,676,537,674,558,673,439,660,484,663,346,677,445,673,592,665,577,667,372,676,363,670,397,662,394,666,402,676,488,662,518,659,542,653,493,664,529,666,510,660,534,660,428,670,565,673,519,572,549,579,552,587,576,574,437,679,380,675,427,677,423,688,542,686,569,678],
+  akaya:[332,677,411,667,403,648,357,668,391,699,339,676,343,680,443,669,448,698,374,660,380,667,358,662,354,691,391,676,395,676,446,608,500,606,374,674,384,680,430,499,489,532,401,663,404,658,637,346,642,382,339,674,340,687,386,638,416,644,333,678,340,691,425,674,467,697],
+  kageto:[337,634,414,549,499,552,375,631,377,612,295,643,290,651,477,645,473,628,294,626,284,633,429,550,411,526,519,592,450,592,509,609,488,614,331,631,357,637,489,643,493,632,323,620,341,618,522,501,505,495,455,551,328,543,394,628,371,628,454,646,415,657,456,660,452,643],
+  ginji:[342,719,311,716,317,720,376,707,371,726,308,717,314,720,337,701,347,729,311,716,299,720,268,706,296,710,316,717,315,726,429,699,453,716,356,718,373,725,439,698,446,711,345,695,348,713,611,578,582,597,446,703,456,704,512,556,504,604,342,715,340,726,400,711,374,715],
+  reiji:[298,640,353,622,372,631,382,658,404,630,307,627,306,634,328,658,311,631,295,625,302,633,303,657,291,630,383,627,379,635,521,654,461,630,360,644,340,645,428,645,431,638,344,640,362,640,495,555,526,535,297,643,313,641,326,650,340,640,435,647,405,649,424,651,447,641],
+  naoki:[308,663,316,658,330,663,328,674,331,647,317,659,340,662,367,674,361,647,298,634,300,645,346,637,324,619,366,641,376,647,392,646,430,639,388,662,389,661,312,655,295,631,350,655,383,659,493,657,489,643,335,660,353,660,563,310,530,283,322,663,335,664,385,660,423,641],
+  kishiro:[355,630,387,643,352,646,378,624,375,630,370,624,370,621,357,624,378,631,449,534,421,515,307,615,303,607,618,604,554,603,466,644,459,650,416,621,390,629,418,613,439,602,441,622,426,623,490,524,521,524,385,629,338,620,458,509,473,496,540,574,509,552,437,648,427,649],
+  arashi:[289,659,314,668,301,655,383,648,373,668,366,668,362,650,360,631,344,620,299,666,284,650,333,652,305,668,360,647,360,644,529,650,538,655,399,651,402,653,327,653,279,655,343,648,306,649,487,648,375,654,300,657,286,655,366,568,318,554,390,667,407,658,417,677,371,676],
+  hoshimi:[322,628,342,620,343,626,353,651,343,636,356,621,347,624,407,646,393,635,342,618,341,622,405,550,430,521,450,610,431,625,419,648,409,626,370,612,361,603,429,589,410,548,391,630,388,616,417,598,424,559,379,579,329,566,592,381,601,362,401,632,392,626,475,661,465,636],
+  sayuri:[346,629,376,638,403,622,332,629,322,604,323,633,334,618,342,638,316,611,336,622,309,612,399,638,401,611,488,638,450,620,443,631,428,611,348,633,346,625,408,634,416,600,385,632,389,618,448,532,458,520,283,614,293,607,432,531,462,505,389,639,368,634,524,662,486,650],
+  momiji:[378,658,434,658,419,656,487,675,463,669,462,652,452,655,365,678,393,667,523,499,474,497,453,609,448,601,486,558,487,540,382,620,411,606,396,604,405,545,521,615,496,608,443,620,452,605,602,466,615,442,567,593,549,554,422,622,440,615,440,656,409,655,437,668,439,667],
+  hayami:[294,649,506,614,484,597,507,614,507,640,330,659,331,630,507,648,507,644,341,644,292,619,330,608,328,623,421,655,402,621,506,590,507,599,520,620,505,599,379,639,381,645,352,646,355,618,555,436,552,452,338,665,304,636,309,626,283,650,485,675,492,652,355,678,384,679],
+  misaki:[225,661,274,654,271,661,244,661,244,660,206,650,242,660,195,661,195,660,185,645,208,658,204,657,209,655,244,653,245,661,332,656,254,659,272,640,296,658,293,644,299,643,227,627,237,646,235,645,236,645,196,647,219,657,205,656,215,654,251,650,267,662,283,657,305,658],
+  hibiki:[328,650,457,648,412,648,351,642,366,642,407,650,408,650,432,636,438,621,395,642,396,644,325,634,331,632,392,631,392,629,445,645,443,653,332,645,332,645,471,631,459,631,362,655,362,654,581,402,570,429,352,642,353,642,441,603,508,628,436,665,436,665,461,565,472,564],
+  rikka:[335,639,385,636,385,637,315,636,297,642,315,635,315,636,328,635,309,642,293,617,292,617,427,526,473,523,396,629,397,629,451,629,493,644,354,607,354,607,388,608,399,629,326,604,326,604,447,546,482,529,369,628,369,628,414,542,427,532,384,652,384,653,460,619,492,652]
+};
+CHAR_KEYS.forEach(function(k){
+  var z = CHAR_SIZE[k], F = CHAR_FILES[k] = { normal:[k+'_normal'] };
+  function add(f, i){ CHAR_BOX[f] = [z[i], z[i+1], 1, 1, z[i]-1, z[i+1]-1]; }   // [canvas w, h, left, top, right, bottom of the drawn character]
+  add(k+'_normal', 0);
+  CHAR_KINDS.forEach(function(kind, j){
+    F[kind === 'lose' ? 'fallen' : kind] = [1,2,3,4].map(function(n){ var f = k+'_'+kind+'-'+n; add(f, 2 + (j*4 + n - 1)*2); return f; });
+  });
+});
 // the character box on screen is ASPECT wide per 1 high; the normal pose fills CHAR_FILL of the
 // height, every other pose of the same character keeps that scale (feet on the ground line)
 var CHAR_ASPECT = 0.8, CHAR_FILL = 0.94;
-var CHAR_STATE_SCALE = { fallen:0.85 };
+var CHAR_STATE_SCALE = {};
 // all versions of a pose (falls back to normal if a character doesn't have that pose)
 function charFiles(key, st){ var f = CHAR_FILES[key] || {}; return (f[st] && f[st].length) ? f[st] : (f.normal || []); }
 function charFile(key, st, random){ var l = charFiles(key, st); return random ? l[Math.floor(Math.random()*l.length)] : l[0]; }
-function charFileUrl(file){ return ASSET_BASE + file + '.png'; }
+function charFileUrl(file){ return ASSET_BASE + 'characters/' + file + '.webp'; }
 function charUrl(key, st){ return charFileUrl(charFile(key, st)); }
 // position of the image inside a box (all in % of the box, so it never needs re-measuring)
 function charScale(key, st){   // one scale per character: its first normal pose fills the box
@@ -9125,41 +9158,17 @@ function charPreload(key){
   });
 }
 // random = a random version of the pose (the pick cards use the first one so they stay put)
-function charImgHtml(key, st, random){
-  var f = charFile(key, st, random);
+function charImgHtml(key, st, random, file){
+  var f = file || charFile(key, st, random);
   return '<img alt="" draggable="false" src="'+charFileUrl(f)+'" style="'+charImgCss(key, st, f)+'">';
 }
 
 
-// ---- which way the characters face on the display (the user's table) ----
-// For every picture: flip it or not when the character stands on the LEFT half of the display
-// (first letter) and on the RIGHT half (second letter) - 'F' = flipped, 'N' = as drawn - so they
-// face the middle. Used for the players around the arena and the final face-off; the pictures in
-// the middle (round winner, final winner) and inside the game boards stay as drawn.
-var CHAR_FLIP = {
-  luffy_angry:'NN', luffy_fallen:'NF', luffy_happy:'NN', luffy_normal:'NN', luffy_sad:'NN', luffy_scared:'FN',
-  zoro_angy:'FN', zoro_angy2:'FN', zoro_angy3:'FN', zoro_fallen:'FN', zoro_happy:'NN', zoro_happy2:'FN',
-  zoro_normal:'NN', zoro_normal2:'NF', zoro_sad:'NF', zoro_scared:'FN', zoro_scared2:'FN', zoro_scared3:'NN',
-  naruto_angry:'NF', naruto_fallen:'FN', naruto_happy:'FN', naruto_normal:'NF', naruto_sad:'FN', naruto_scared:'FN',
-  sakura_angry:'FN', sakura_fallen:'FN', sakura_happy:'NF', sakura_normal:'NN', sakura_sad:'NF', sakura_scared:'NF',
-  kakashi_angry:'FN', kakashi_fallen:'NF', kakashi_happy:'NN', kakashi_normal:'NN', kakashi_sad:'FN', kakashi_scared:'FN',
-  goku_angry:'FN', goku_fallen:'FN', goku_happy:'FN', goku_normal:'NN', goku_sad:'FN', goku_scared:'FN',
-  vegeta_angry:'FN', vegeta_fallen:'NF', vegeta_happy:'NN', vegeta_normal:'NF', vegeta_sad:'NF', vegeta_scared:'NF',
-  conan_angry:'FN', conan_fallen:'FN', conan_happy:'FN', conan_normal:'FN', conan_sad:'FN', conan_scared:'FN',
-  conan_case_closed:'NN', conan_cool:'NN', conan_thinking:'FN',
-  haibara_angry:'FN', haibara_fallen:'FN', haibara_happy:'NN', haibara_normal:'FN', haibara_sad:'NF', haibara_scared:'NF',
-  kaito_kid_angry:'FN', kaito_kid_angry2:'FN', kaito_kid_fallen:'FN', kaito_kid_fallen2:'NF', kaito_kid_happy:'NN',
-  kaito_kid_normal:'FN', kaito_kid_sad:'FN', kaito_kid_sad2:'FN', kaito_kid_scared:'FN', kaito_kid_scared2:'FN',
-  levi_angry:'FN', levi_fallen:'FN', levi_happy:'FN', levi_normal:'NN', levi_sad:'FN', levi_scared:'FN',
-  mikasa_angry:'NN', mikasa_fallen:'FN', mikasa_happy:'FN', mikasa_normal:'NN', mikasa_sad:'NN', mikasa_scared:'FN',
-  killua_angry:'NN', killua_fallen:'NF', killua_happy:'NN', killua_normal:'NN', killua_sad:'NN', killua_scared:'NN'
-};
-// side: 'L' / 'R' (anything else = as drawn)
-function charFlipFor(file, side){
-  var f = CHAR_FLIP[file];
-  if(!f || (side !== 'L' && side !== 'R')) return false;
-  return f.charAt(side === 'L' ? 0 : 1) === 'F';
-}
+// ---- which way a character looks: ONE rule for all of them ----
+// Every picture file is drawn looking LEFT (someone lying on the ground: the feet to the left). So on the RIGHT half
+// of the screen it stays as it is, and on the LEFT half it is mirrored: they always look at the middle.
+// A new picture must be saved looking left; nothing has to be set here. (in the middle and on the boards: as drawn)
+function charFlipFor(side){ return side === 'L'; }
 // the CSS that mirrors a picture placed by charImgCss around the middle of its box (so the
 // character stays exactly where it stands, just facing the other way)
 function charFlipCss(placeCss, flip){
@@ -9170,7 +9179,7 @@ function charFlipCss(placeCss, flip){
 }
 
 // ---- a character "sprite": the image + its effects, kept alive between frames ----
-els.groupChars.innerHTML = '<img class="c1" alt="" src="'+charUrl('conan','happy')+'"><img class="c2" alt="" src="'+charUrl('luffy','happy')+'">';
+els.groupChars.innerHTML = '<img class="c1" alt="" src="'+charUrl('ryota','happy')+'"><img class="c2" alt="" src="'+charUrl('hoshimi','happy')+'">';
 var CHAR_FX_HTML = {};   // no symbols over the characters: their own drawings carry those details
 function charMakeSprite(key, cls){
   charPreload(key);
@@ -9184,9 +9193,9 @@ function charMakeSprite(key, cls){
 // o: { state, crown, dim, hit, kx }
 function charSetState(sp, o){
   var st = (CHAR_STATES.indexOf(o.state) >= 0 || (CHAR_FILES[sp.key] && CHAR_FILES[sp.key][o.state])) ? o.state : 'normal';
-  if(sp.state !== st){
+  if(sp.state !== st || (o.file && sp.file !== o.file)){
     var wasUp = sp.state && sp.state !== 'fallen';
-    var file = charFile(sp.key, st, true);          // a random version of the pose each time
+    var file = o.file || charFile(sp.key, st, true);   // the picture of the voice being said, or a random version of the pose
     sp.img.src = charFileUrl(file);
     sp.img.style.cssText = charImgCss(sp.key, st, file);
     sp.file = file; sp.flipKey = null;
@@ -9201,24 +9210,78 @@ function charSetState(sp, o){
     }
     sp.state = st;
   }
-  // facing the middle: the table's choice for this picture on this side (o.side: 'L' / 'R'; none = as drawn)
+  // facing the middle: mirrored on the left side (o.side: 'L' / 'R'; none = as drawn)
   var fk = (sp.file || '') + '|' + (o.side || '');
-  if(sp.file && sp.flipKey !== fk){ sp.flipKey = fk; var pc = charImgCss(sp.key, sp.state, sp.file); sp.img.style.cssText = pc + charFlipCss(pc, charFlipFor(sp.file, o.side)); }
+  if(sp.file && sp.flipKey !== fk){ sp.flipKey = fk; var pc = charImgCss(sp.key, sp.state, sp.file); sp.img.style.cssText = pc + charFlipCss(pc, charFlipFor(o.side)); }
   var flags = (o.crown?'c':'')+(o.dim?'d':'')+(o.still?'s':'');
   if(flags !== sp.flags){ sp.flags = flags; sp.el.classList.toggle('crowned', !!o.crown); sp.el.classList.toggle('cs-dim', !!o.dim); sp.el.classList.toggle('cs-still', !!o.still); }
 }
 
 
 // ---- character voices ----
-// Real voice clips (RandFiles/charecters voices/<character>/<character>_<kind>-N.mp3), read
-// from the file names: pick, happy, sad, angry, scared, pain, lose, vectory, line. A kind a
+// Real voice clips (in the RandFiles repo), by kind: pick, happy, sad, angry, scared, pain, lose, vectory, line. A kind a
 // character has no clip for simply stays silent. [path, seconds] for every clip:
-var CHAR_VOICES = {"conan":{"angry":[["charecters voices/conan/conan_angry.mp3",0.85],["charecters voices/conan/conan_angry-2.mp3",4.3],["charecters voices/conan/conan_angry-3.mp3",2.86],["charecters voices/conan/conan_angry-4.mp3",0.99]],"happy":[["charecters voices/conan/conan_happy.mp3",3.93]],"pain":[["charecters voices/conan/conan_pain.mp3",1.7]],"pick":[["charecters voices/conan/conan_pick.mp3",2.51],["charecters voices/conan/conan_pick-2.mp3",3.42],["charecters voices/conan/conan_pick-3.mp3",4.15],["charecters voices/conan/conan_pick-4.mp3",3.88],["charecters voices/conan/conan_pick-5.mp3",2.88]],"sad":[["charecters voices/conan/conan_sad.mp3",1.91],["charecters voices/conan/conan_sad-2.mp3",9.17]],"scared":[["charecters voices/conan/conan_scared.mp3",1.2],["charecters voices/conan/conan_scared-2.mp3",1.32]],"vectory":[["charecters voices/conan/conan_vectory.mp3",6.63],["charecters voices/conan/conan_vectory-2.mp3",2.57],["charecters voices/conan/conan_vectory-3.mp3",5.55],["charecters voices/conan/conan_vectory-4.mp3",5.88],["charecters voices/conan/conan_vectory-5.mp3",4.31]]},"goku":{"angry":[["charecters voices/goku/goku_angry.mp3",1.98],["charecters voices/goku/goku_angry-2.mp3",1.63],["charecters voices/goku/goku_angry-3.mp3",0.71],["charecters voices/goku/goku_angry-4.mp3",1.28],["charecters voices/goku/goku_angry-5.mp3",0.61],["charecters voices/goku/goku_angry-6.mp3",0.73]],"lose":[["charecters voices/goku/goku_lose.mp3",0.56],["charecters voices/goku/goku_lose-2.mp3",1.36],["charecters voices/goku/goku_lose-3.mp3",1.58],["charecters voices/goku/goku_lose-4.mp3",1.82]],"pain":[["charecters voices/goku/goku_pain.mp3",0.7],["charecters voices/goku/goku_pain-2.mp3",0.35],["charecters voices/goku/goku_pain-3.mp3",0.21],["charecters voices/goku/goku_pain-4.mp3",0.35],["charecters voices/goku/goku_pain-5.mp3",0.28],["charecters voices/goku/goku_pain-6.mp3",0.5],["charecters voices/goku/goku_pain-7.mp3",0.29],["charecters voices/goku/goku_pain-8.mp3",0.23],["charecters voices/goku/goku_pain-9.mp3",0.43],["charecters voices/goku/goku_pain-10.mp3",0.45],["charecters voices/goku/goku_pain-11.mp3",0.49],["charecters voices/goku/goku_pain-12.mp3",0.47]],"pick":[["charecters voices/goku/goku_pick.mp3",4.61],["charecters voices/goku/goku_pick-2.mp3",1.44],["charecters voices/goku/goku_pick-3.mp3",0.81],["charecters voices/goku/goku_pick-4.mp3",1.08],["charecters voices/goku/goku_pick-5.mp3",3.04],["charecters voices/goku/goku_pick-6.mp3",1.33],["charecters voices/goku/goku_pick-7.mp3",2.82],["charecters voices/goku/goku_pick-8.mp3",0.7],["charecters voices/goku/goku_pick-9.mp3",2.61]],"sad":[["charecters voices/goku/goku_sad.mp3",1.16]],"scared":[["charecters voices/goku/goku_scared.mp3",0.56],["charecters voices/goku/goku_scared-2.mp3",0.77]],"vectory":[["charecters voices/goku/goku_vectory.mp3",2.91],["charecters voices/goku/goku_vectory-2.mp3",3.34],["charecters voices/goku/goku_vectory-3.mp3",1.44]]},"haibara":{"angry":[["charecters voices/haibara/haibara_angry.mp3",2.4],["charecters voices/haibara/haibara_angry-2.mp3",3.77],["charecters voices/haibara/haibara_angry-3.mp3",2.28],["charecters voices/haibara/haibara_angry-4.mp3",1.25],["charecters voices/haibara/haibara_angry-5.mp3",1.7],["charecters voices/haibara/haibara_angry-6.mp3",3.19]],"happy":[["charecters voices/haibara/haibara_happy.mp3",3.42],["charecters voices/haibara/haibara_happy-2.mp3",0.99],["charecters voices/haibara/haibara_happy-3.mp3",1.34],["charecters voices/haibara/haibara_happy-4.mp3",1.15]],"line":[["charecters voices/haibara/haibara_line.mp3",2.85]],"lose":[["charecters voices/haibara/haibara_lose.mp3",1.35]],"pick":[["charecters voices/haibara/haibara_pick.mp3",1.43],["charecters voices/haibara/haibara_pick-2.mp3",1.91],["charecters voices/haibara/haibara_pick-3.mp3",4.52],["charecters voices/haibara/haibara_pick-4.mp3",2.28],["charecters voices/haibara/haibara_pick-5.mp3",2.28],["charecters voices/haibara/haibara_pick-6.mp3",4.42],["charecters voices/haibara/haibara_pick-7.mp3",3.62]],"sad":[["charecters voices/haibara/haibara_sad.mp3",2.8],["charecters voices/haibara/haibara_sad-2.mp3",1.16],["charecters voices/haibara/haibara_sad-3.mp3",3.29],["charecters voices/haibara/haibara_sad-4.mp3",8.39],["charecters voices/haibara/haibara_sad-5.mp3",4.22]],"scared":[["charecters voices/haibara/haibara_scared.mp3",1.38],["charecters voices/haibara/haibara_scared-2.mp3",0.48],["charecters voices/haibara/haibara_scared-3.mp3",0.41],["charecters voices/haibara/haibara_scared-4.mp3",0.72],["charecters voices/haibara/haibara_scared-5.mp3",1.58],["charecters voices/haibara/haibara_scared-6.mp3",2.33],["charecters voices/haibara/haibara_scared-7.mp3",0.48]],"vectory":[["charecters voices/haibara/haibara_vectory.mp3",3.41],["charecters voices/haibara/haibara_vectory-2.mp3",7.63]]},"kaito_kid":{"angry":[["charecters voices/kaito_kid/kaito_kid_angry.mp3",0.6],["charecters voices/kaito_kid/kaito_kid_angry-2.mp3",2.94],["charecters voices/kaito_kid/kaito_kid_angry-3.mp3",1.7],["charecters voices/kaito_kid/kaito_kid_angry-4.mp3",1.34]],"happy":[["charecters voices/kaito_kid/kaito_kid_happy.mp3",1.03]],"lose":[["charecters voices/kaito_kid/kaito_kid_lose.mp3",2.18],["charecters voices/kaito_kid/kaito_kid_lose-2.mp3",1.41]],"pick":[["charecters voices/kaito_kid/kaito_kid_pick.mp3",2.83],["charecters voices/kaito_kid/kaito_kid_pick-2.mp3",2.44],["charecters voices/kaito_kid/kaito_kid_pick-3.mp3",2.23],["charecters voices/kaito_kid/kaito_kid_pick-4.mp3",2.34],["charecters voices/kaito_kid/kaito_kid_pick-5.mp3",2.36],["charecters voices/kaito_kid/kaito_kid_pick-6.mp3",3.36]],"sad":[["charecters voices/kaito_kid/kaito_kid_sad.mp3",2.62],["charecters voices/kaito_kid/kaito_kid_sad-2.mp3",5.03]],"scared":[["charecters voices/kaito_kid/kaito_kid_scared.mp3",2.35]],"vectory":[["charecters voices/kaito_kid/kaito_kid_vectory.mp3",5.74],["charecters voices/kaito_kid/kaito_kid_vectory-2.mp3",4.11],["charecters voices/kaito_kid/kaito_kid_vectory-3.mp3",2.07],["charecters voices/kaito_kid/kaito_kid_vectory-4.mp3",1.63],["charecters voices/kaito_kid/kaito_kid_vectory-5.mp3",3.28],["charecters voices/kaito_kid/kaito_kid_vectory-6.mp3",1.71],["charecters voices/kaito_kid/kaito_kid_vectory-7.mp3",2.6],["charecters voices/kaito_kid/kaito_kid_vectory-8.mp3",3.44],["charecters voices/kaito_kid/kaito_kid_vectory-9.mp3",3.26],["charecters voices/kaito_kid/kaito_kid_vectory-10.mp3",4.18],["charecters voices/kaito_kid/kaito_kid_vectory-11.mp3",4.11],["charecters voices/kaito_kid/kaito_kid_vectory-12.mp3",1.4],["charecters voices/kaito_kid/kaito_kid_vectory-13.mp3",2.65]]},"kakashi":{"angry":[["charecters voices/kakashi/kakashi_angry.mp3",1.2],["charecters voices/kakashi/kakashi_angry-2.mp3",1.46],["charecters voices/kakashi/kakashi_angry-3.mp3",0.82],["charecters voices/kakashi/kakashi_angry-4.mp3",0.93],["charecters voices/kakashi/kakashi_angry-5.mp3",0.67],["charecters voices/kakashi/kakashi_angry-6.mp3",1.33],["charecters voices/kakashi/kakashi_angry-7.mp3",1.85],["charecters voices/kakashi/kakashi_angry-8.mp3",1.33],["charecters voices/kakashi/kakashi_angry-9.mp3",3.71],["charecters voices/kakashi/kakashi_angry-10.mp3",0.84],["charecters voices/kakashi/kakashi_angry-11.mp3",1.07],["charecters voices/kakashi/kakashi_angry-12.mp3",1.37],["charecters voices/kakashi/kakashi_angry-13.mp3",1.03],["charecters voices/kakashi/kakashi_angry-14.mp3",0.59]],"happy":[["charecters voices/kakashi/kakashi_happy.mp3",1.26]],"lose":[["charecters voices/kakashi/kakashi_lose.mp3",0.98],["charecters voices/kakashi/kakashi_lose-2.mp3",2.5],["charecters voices/kakashi/kakashi_lose-3.mp3",1.03],["charecters voices/kakashi/kakashi_lose-4.mp3",1.63],["charecters voices/kakashi/kakashi_lose-5.mp3",1.24],["charecters voices/kakashi/kakashi_lose-6.mp3",1.62]],"pain":[["charecters voices/kakashi/kakashi_pain.mp3",0.43],["charecters voices/kakashi/kakashi_pain-2.mp3",0.7],["charecters voices/kakashi/kakashi_pain-3.mp3",0.31],["charecters voices/kakashi/kakashi_pain-4.mp3",0.46],["charecters voices/kakashi/kakashi_pain-5.mp3",0.4],["charecters voices/kakashi/kakashi_pain-6.mp3",0.7],["charecters voices/kakashi/kakashi_pain-7.mp3",0.61]],"pick":[["charecters voices/kakashi/kakashi_pick.mp3",0.47],["charecters voices/kakashi/kakashi_pick-2.mp3",0.28],["charecters voices/kakashi/kakashi_pick-3.mp3",2.9],["charecters voices/kakashi/kakashi_pick-4.mp3",2.46],["charecters voices/kakashi/kakashi_pick-5.mp3",1.65],["charecters voices/kakashi/kakashi_pick-6.mp3",1.45],["charecters voices/kakashi/kakashi_pick-7.mp3",0.66],["charecters voices/kakashi/kakashi_pick-8.mp3",3.53],["charecters voices/kakashi/kakashi_pick-9.mp3",2.56]],"sad":[["charecters voices/kakashi/kakashi_sad.mp3",2.52],["charecters voices/kakashi/kakashi_sad-2.mp3",2.93]],"scared":[["charecters voices/kakashi/kakashi_scared.mp3",1.67],["charecters voices/kakashi/kakashi_scared-2.mp3",0.55],["charecters voices/kakashi/kakashi_scared-3.mp3",1.05]],"vectory":[["charecters voices/kakashi/kakashi_vectory.mp3",2.07],["charecters voices/kakashi/kakashi_vectory-2.mp3",1.37],["charecters voices/kakashi/kakashi_vectory-3.mp3",1.46],["charecters voices/kakashi/kakashi_vectory-4.mp3",1.98],["charecters voices/kakashi/kakashi_vectory-5.mp3",2.58],["charecters voices/kakashi/kakashi_vectory-6.mp3",0.96],["charecters voices/kakashi/kakashi_vectory-7.mp3",3.62],["charecters voices/kakashi/kakashi_vectory-8.mp3",3.79],["charecters voices/kakashi/kakashi_vectory-9.mp3",3.51],["charecters voices/kakashi/kakashi_vectory-10.mp3",2.58],["charecters voices/kakashi/kakashi_vectory-11.mp3",0.98],["charecters voices/kakashi/kakashi_vectory-12.mp3",10.74],["charecters voices/kakashi/kakashi_vectory-13.mp3",3.25]]},"killua":{"angry":[["charecters voices/killua/killua_angry.mp3",0.66],["charecters voices/killua/killua_angry-2.mp3",0.65],["charecters voices/killua/killua_angry-3.mp3",1.05],["charecters voices/killua/killua_angry-4.mp3",1.44],["charecters voices/killua/killua_angry-5.mp3",1.34],["charecters voices/killua/killua_angry-6.mp3",0.92],["charecters voices/killua/killua_angry-7.mp3",1.35],["charecters voices/killua/killua_angry-8.mp3",1.07]],"happy":[["charecters voices/killua/killua_happy.mp3",0.41],["charecters voices/killua/killua_happy-2.mp3",0.65],["charecters voices/killua/killua_happy-3.mp3",1.4],["charecters voices/killua/killua_happy-4.mp3",0.39]],"lose":[["charecters voices/killua/killua_lose.mp3",0.38],["charecters voices/killua/killua_lose-2.mp3",1.53],["charecters voices/killua/killua_lose-3.mp3",1.68],["charecters voices/killua/killua_lose-4.mp3",1.19],["charecters voices/killua/killua_lose-5.mp3",0.96],["charecters voices/killua/killua_lose-6.mp3",0.95],["charecters voices/killua/killua_lose-7.mp3",1.04],["charecters voices/killua/killua_lose-8.mp3",1.61],["charecters voices/killua/killua_lose-9.mp3",0.66],["charecters voices/killua/killua_lose-10.mp3",2.97]],"pain":[["charecters voices/killua/killua_pain.mp3",0.46]],"pick":[["charecters voices/killua/killua_pick.mp3",0.81],["charecters voices/killua/killua_pick-2.mp3",0.58],["charecters voices/killua/killua_pick-3.mp3",0.54],["charecters voices/killua/killua_pick-4.mp3",0.68],["charecters voices/killua/killua_pick-5.mp3",0.63],["charecters voices/killua/killua_pick-6.mp3",1.7],["charecters voices/killua/killua_pick-7.mp3",2.37],["charecters voices/killua/killua_pick-8.mp3",1.64],["charecters voices/killua/killua_pick-9.mp3",1.16],["charecters voices/killua/killua_pick-10.mp3",0.7],["charecters voices/killua/killua_pick-11.mp3",1.24],["charecters voices/killua/killua_pick-12.mp3",0.68],["charecters voices/killua/killua_pick-13.mp3",1.22],["charecters voices/killua/killua_pick-14.mp3",0.81]],"sad":[["charecters voices/killua/killua_sad.mp3",0.64]],"scared":[["charecters voices/killua/killua_scared.mp3",0.59],["charecters voices/killua/killua_scared-2.mp3",0.47],["charecters voices/killua/killua_scared-3.mp3",0.58],["charecters voices/killua/killua_scared-4.mp3",0.72],["charecters voices/killua/killua_scared-5.mp3",0.54],["charecters voices/killua/killua_scared-6.mp3",0.62],["charecters voices/killua/killua_scared-7.mp3",0.51],["charecters voices/killua/killua_scared-8.mp3",0.47],["charecters voices/killua/killua_scared-9.mp3",0.91]],"vectory":[["charecters voices/killua/killua_vectory.mp3",0.7],["charecters voices/killua/killua_vectory-2.mp3",0.93],["charecters voices/killua/killua_vectory-3.mp3",1.1],["charecters voices/killua/killua_vectory-4.mp3",1.97],["charecters voices/killua/killua_vectory-5.mp3",2.92],["charecters voices/killua/killua_vectory-6.mp3",1.53]]},"levi":{"angry":[["charecters voices/levi/levi_angry.mp3",1.48],["charecters voices/levi/levi_angry-2.mp3",1.65],["charecters voices/levi/levi_angry-3.mp3",1.69],["charecters voices/levi/levi_angry-4.mp3",1.57],["charecters voices/levi/levi_angry-5.mp3",0.36],["charecters voices/levi/levi_angry-6.mp3",2.82],["charecters voices/levi/levi_angry-7.mp3",2.72],["charecters voices/levi/levi_angry-8.mp3",1.93],["charecters voices/levi/levi_angry-9.mp3",0.69]],"lose":[["charecters voices/levi/levi_lose.mp3",2.93],["charecters voices/levi/levi_lose-2.mp3",0.95],["charecters voices/levi/levi_lose-3.mp3",1.35],["charecters voices/levi/levi_lose-4.mp3",2.88],["charecters voices/levi/levi_lose-5.mp3",2.95]],"pick":[["charecters voices/levi/levi_pick.mp3",3.42],["charecters voices/levi/levi_pick-2.mp3",0.87],["charecters voices/levi/levi_pick-3.mp3",3.16],["charecters voices/levi/levi_pick-4.mp3",2.02],["charecters voices/levi/levi_pick-5.mp3",0.73]],"scared":[["charecters voices/levi/levi_scared.mp3",2.31],["charecters voices/levi/levi_scared-2.mp3",0.75]],"vectory":[["charecters voices/levi/levi_vectory.mp3",5.72],["charecters voices/levi/levi_vectory-2.mp3",2.67],["charecters voices/levi/levi_vectory-3.mp3",5.29],["charecters voices/levi/levi_vectory-4.mp3",6.34],["charecters voices/levi/levi_vectory-5.mp3",6.03]]},"luffy":{"angry":[["charecters voices/luffy/luffy_angry.mp3",0.75],["charecters voices/luffy/luffy_angry-2.m4a",4.56],["charecters voices/luffy/luffy_angry-3.m4a",3.47],["charecters voices/luffy/luffy_angry-4.m4a",4.76],["charecters voices/luffy/luffy_angry-5.m4a",1.12],["charecters voices/luffy/luffy_angry-6.m4a",1.15],["charecters voices/luffy/luffy_angry-7.m4a",4.96]],"happy":[["charecters voices/luffy/luffy_happy.mp3",1.21],["charecters voices/luffy/luffy_happy-2.mp3",1.1],["charecters voices/luffy/luffy_happy-3.mp3",1.09],["charecters voices/luffy/luffy_happy-4.m4a",4.01],["charecters voices/luffy/luffy_happy-5.m4a",6.37]],"line":[["charecters voices/luffy/luffy_line.m4a",2.11],["charecters voices/luffy/luffy_line-2.m4a",3.98]],"pain":[["charecters voices/luffy/luffy_pain.mp3",0.31],["charecters voices/luffy/luffy_pain-2.mp3",0.31],["charecters voices/luffy/luffy_pain-3.mp3",0.22],["charecters voices/luffy/luffy_pain-4.mp3",0.24],["charecters voices/luffy/luffy_pain-5.mp3",0.35],["charecters voices/luffy/luffy_pain-6.mp3",0.26],["charecters voices/luffy/luffy_pain-7.mp3",0.83],["charecters voices/luffy/luffy_pain-8.mp3",1.14],["charecters voices/luffy/luffy_pain-9.mp3",0.49],["charecters voices/luffy/luffy_pain-10.mp3",0.39],["charecters voices/luffy/luffy_pain-11.mp3",1.07],["charecters voices/luffy/luffy_pain-12.mp3",0.48],["charecters voices/luffy/luffy_pain-13.mp3",0.45],["charecters voices/luffy/luffy_pain-14.mp3",0.45],["charecters voices/luffy/luffy_pain-15.mp3",1.17],["charecters voices/luffy/luffy_pain-16.mp3",1.33]],"pick":[["charecters voices/luffy/luffy_pick.mp3",0.87],["charecters voices/luffy/luffy_pick-2.m4a",2.24],["charecters voices/luffy/luffy_pick-3.m4a",1.06],["charecters voices/luffy/luffy_pick-4.mp3",1.77],["charecters voices/luffy/luffy_pick-5.m4a",1.18],["charecters voices/luffy/luffy_pick-6.mp3",3.68],["charecters voices/luffy/luffy_pick-7.m4a",2.94],["charecters voices/luffy/luffy_pick-8.mp3",2.22],["charecters voices/luffy/luffy_pick-9.m4a",1.47],["charecters voices/luffy/luffy_pick-10.mp3",0.41],["charecters voices/luffy/luffy_pick-11.mp3",1.2]],"scared":[["charecters voices/luffy/luffy_scared.mp3",0.39],["charecters voices/luffy/luffy_scared-2.mp3",0.68],["charecters voices/luffy/luffy_scared-3.mp3",0.94],["charecters voices/luffy/luffy_scared-4.mp3",1.25],["charecters voices/luffy/luffy_scared-5.mp3",1.19],["charecters voices/luffy/luffy_scared-6.mp3",1.24],["charecters voices/luffy/luffy_scared-7.mp3",0.96],["charecters voices/luffy/luffy_scared-8.m4a",2.01],["charecters voices/luffy/luffy_scared-9.m4a",0.64]],"vectory":[["charecters voices/luffy/luffy_vectory.mp3",2.42],["charecters voices/luffy/luffy_vectory-2.mp3",1.97],["charecters voices/luffy/luffy_vectory-3.mp3",1.39],["charecters voices/luffy/luffy_vectory-4.m4a",4.9],["charecters voices/luffy/luffy_vectory-5.m4a",4.02]]},"mikasa":{"angry":[["charecters voices/mikasa/mikasa_angry.mp3",3.03],["charecters voices/mikasa/mikasa_angry-2.mp3",2.57]],"lose":[["charecters voices/mikasa/mikasa_lose.mp3",0.54],["charecters voices/mikasa/mikasa_lose-2.mp3",2.04],["charecters voices/mikasa/mikasa_lose-3.mp3",5.73]],"pick":[["charecters voices/mikasa/mikasa_pick.mp3",1.57]],"sad":[["charecters voices/mikasa/mikasa_sad.mp3",3.66],["charecters voices/mikasa/mikasa_sad-2.mp3",0.63],["charecters voices/mikasa/mikasa_sad-3.mp3",1.32],["charecters voices/mikasa/mikasa_sad-4.mp3",0.96],["charecters voices/mikasa/mikasa_sad-5.mp3",1.27]],"scared":[["charecters voices/mikasa/mikasa_scared.mp3",0.61],["charecters voices/mikasa/mikasa_scared-2.mp3",0.64],["charecters voices/mikasa/mikasa_scared-3.mp3",0.57],["charecters voices/mikasa/mikasa_scared-4.mp3",1.04]]},"naruto":{"angry":[["charecters voices/naruto/naruto_angry.mp3",1.78],["charecters voices/naruto/naruto_angry-2.mp3",1.14],["charecters voices/naruto/naruto_angry-3.mp3",1.64],["charecters voices/naruto/naruto_angry-4.mp3",0.57],["charecters voices/naruto/naruto_angry-5.mp3",0.64],["charecters voices/naruto/naruto_angry-6.mp3",0.82],["charecters voices/naruto/naruto_angry-7.mp3",0.77],["charecters voices/naruto/naruto_angry-8.mp3",0.75],["charecters voices/naruto/naruto_angry-9.mp3",1.68],["charecters voices/naruto/naruto_angry-10.mp3",1.44],["charecters voices/naruto/naruto_angry-11.mp3",2.13]],"happy":[["charecters voices/naruto/naruto_happy.mp3",2.85],["charecters voices/naruto/naruto_happy-2.mp3",1.08],["charecters voices/naruto/naruto_happy-3.mp3",0.63],["charecters voices/naruto/naruto_happy-4.mp3",1.26],["charecters voices/naruto/naruto_happy-5.mp3",0.52],["charecters voices/naruto/naruto_happy-6.mp3",0.79]],"lose":[["charecters voices/naruto/naruto_lose.mp3",0.83],["charecters voices/naruto/naruto_lose-2.mp3",0.59],["charecters voices/naruto/naruto_lose-3.mp3",1.49],["charecters voices/naruto/naruto_lose-4.mp3",1.69]],"pain":[["charecters voices/naruto/naruto_pain.mp3",0.32],["charecters voices/naruto/naruto_pain-2.mp3",0.24],["charecters voices/naruto/naruto_pain-3.mp3",0.33],["charecters voices/naruto/naruto_pain-4.mp3",0.2],["charecters voices/naruto/naruto_pain-5.mp3",0.32],["charecters voices/naruto/naruto_pain-6.mp3",0.33],["charecters voices/naruto/naruto_pain-7.mp3",0.43],["charecters voices/naruto/naruto_pain-8.mp3",0.56],["charecters voices/naruto/naruto_pain-9.mp3",0.34]],"pick":[["charecters voices/naruto/naruto_pick.mp3",2.04],["charecters voices/naruto/naruto_pick-2.mp3",0.99],["charecters voices/naruto/naruto_pick-3.mp3",1.39],["charecters voices/naruto/naruto_pick-4.mp3",1.14],["charecters voices/naruto/naruto_pick-5.mp3",0.74],["charecters voices/naruto/naruto_pick-6.mp3",0.78],["charecters voices/naruto/naruto_pick-7.mp3",0.84],["charecters voices/naruto/naruto_pick-8.mp3",0.9],["charecters voices/naruto/naruto_pick-9.mp3",1.01],["charecters voices/naruto/naruto_pick-10.mp3",0.35],["charecters voices/naruto/naruto_pick-11.mp3",0.82],["charecters voices/naruto/naruto_pick-12.mp3",2.64],["charecters voices/naruto/naruto_pick-13.mp3",0.89],["charecters voices/naruto/naruto_pick-14.mp3",1.76],["charecters voices/naruto/naruto_pick-15.mp3",1.22]],"sad":[["charecters voices/naruto/naruto_sad.mp3",2.56],["charecters voices/naruto/naruto_sad-2.mp3",1.43],["charecters voices/naruto/naruto_sad-3.mp3",1.55]],"scared":[["charecters voices/naruto/naruto_scared.mp3",1.58],["charecters voices/naruto/naruto_scared-2.mp3",0.47],["charecters voices/naruto/naruto_scared-3.mp3",0.38],["charecters voices/naruto/naruto_scared-4.mp3",0.65],["charecters voices/naruto/naruto_scared-5.mp3",1.05],["charecters voices/naruto/naruto_scared-6.mp3",0.53],["charecters voices/naruto/naruto_scared-7.mp3",1.42],["charecters voices/naruto/naruto_scared-8.mp3",0.53],["charecters voices/naruto/naruto_scared-9.mp3",0.61],["charecters voices/naruto/naruto_scared-10.mp3",0.41]],"vectory":[["charecters voices/naruto/naruto_vectory.mp3",3.12],["charecters voices/naruto/naruto_vectory-2.mp3",1.48],["charecters voices/naruto/naruto_vectory-3.mp3",0.96],["charecters voices/naruto/naruto_vectory-4.mp3",0.64],["charecters voices/naruto/naruto_vectory-5.mp3",1.69],["charecters voices/naruto/naruto_vectory-6.mp3",0.91],["charecters voices/naruto/naruto_vectory-7.mp3",4.76],["charecters voices/naruto/naruto_vectory-8.mp3",1.56],["charecters voices/naruto/naruto_vectory-9.mp3",2.63],["charecters voices/naruto/naruto_vectory-10.mp3",3.98],["charecters voices/naruto/naruto_vectory-11.mp3",1.65],["charecters voices/naruto/naruto_vectory-12.mp3",2.81]]},"sakura":{"angry":[["charecters voices/sakura/sakura_angry.mp3",2.21],["charecters voices/sakura/sakura_angry-2.mp3",0.71],["charecters voices/sakura/sakura_angry-3.mp3",1.32],["charecters voices/sakura/sakura_angry-4.mp3",1.58],["charecters voices/sakura/sakura_angry-5.mp3",1.6],["charecters voices/sakura/sakura_angry-6.mp3",2.68],["charecters voices/sakura/sakura_angry-7.mp3",0.65]],"happy":[["charecters voices/sakura/sakura_happy.mp3",0.45]],"lose":[["charecters voices/sakura/sakura_lose.mp3",3],["charecters voices/sakura/sakura_lose-2.mp3",1.59]],"pick":[["charecters voices/sakura/sakura_pick.mp3",2.29],["charecters voices/sakura/sakura_pick-2.mp3",1.29],["charecters voices/sakura/sakura_pick-3.mp3",2.26],["charecters voices/sakura/sakura_pick-4.mp3",2.78]],"sad":[["charecters voices/sakura/sakura_sad.mp3",0.92],["charecters voices/sakura/sakura_sad-2.mp3",5.33],["charecters voices/sakura/sakura_sad-3.mp3",2.98],["charecters voices/sakura/sakura_sad-4.mp3",4.05]],"scared":[["charecters voices/sakura/sakura_scared.mp3",1.15],["charecters voices/sakura/sakura_scared-2.mp3",0.86],["charecters voices/sakura/sakura_scared-3.mp3",1.18]],"vectory":[["charecters voices/sakura/sakura_vectory.mp3",3.62],["charecters voices/sakura/sakura_vectory-2.mp3",0.77],["charecters voices/sakura/sakura_vectory-3.mp3",1.3],["charecters voices/sakura/sakura_vectory-4.mp3",1.89],["charecters voices/sakura/sakura_vectory-5.mp3",2.93],["charecters voices/sakura/sakura_vectory-6.mp3",2.65],["charecters voices/sakura/sakura_vectory-7.mp3",1.48],["charecters voices/sakura/sakura_vectory-8.mp3",5.89],["charecters voices/sakura/sakura_vectory-9.mp3",1.17]]},"vegeta":{"angry":[["charecters voices/vegeta/vegeta_angry.mp3",0.92],["charecters voices/vegeta/vegeta_angry-2.mp3",1.43],["charecters voices/vegeta/vegeta_angry-3.mp3",1.85],["charecters voices/vegeta/vegeta_angry-4.mp3",0.73],["charecters voices/vegeta/vegeta_angry-5.mp3",0.88],["charecters voices/vegeta/vegeta_angry-6.mp3",1.35],["charecters voices/vegeta/vegeta_angry-7.mp3",2.27],["charecters voices/vegeta/vegeta_angry-8.mp3",1.77],["charecters voices/vegeta/vegeta_angry-9.mp3",2.77],["charecters voices/vegeta/vegeta_angry-10.mp3",2.59],["charecters voices/vegeta/vegeta_angry-11.mp3",1.01]],"lose":[["charecters voices/vegeta/vegeta_lose.mp3",1.6],["charecters voices/vegeta/vegeta_lose-2.mp3",2.48]],"pain":[["charecters voices/vegeta/vegeta_pain.mp3",0.38],["charecters voices/vegeta/vegeta_pain-2.mp3",0.3],["charecters voices/vegeta/vegeta_pain-3.mp3",0.32],["charecters voices/vegeta/vegeta_pain-4.mp3",0.54],["charecters voices/vegeta/vegeta_pain-5.mp3",0.47],["charecters voices/vegeta/vegeta_pain-6.mp3",0.44]],"pick":[["charecters voices/vegeta/vegeta_pick.mp3",3.56],["charecters voices/vegeta/vegeta_pick-2.mp3",1.93],["charecters voices/vegeta/vegeta_pick-3.mp3",1.02],["charecters voices/vegeta/vegeta_pick-4.mp3",1.39],["charecters voices/vegeta/vegeta_pick-5.mp3",1.74],["charecters voices/vegeta/vegeta_pick-6.mp3",3.73]],"scared":[["charecters voices/vegeta/vegeta_scared.mp3",0.59],["charecters voices/vegeta/vegeta_scared-2.mp3",0.87],["charecters voices/vegeta/vegeta_scared-3.mp3",0.7],["charecters voices/vegeta/vegeta_scared-4.mp3",3.3],["charecters voices/vegeta/vegeta_scared-5.mp3",1.63]],"vectory":[["charecters voices/vegeta/vegeta_vectory.mp3",6.86],["charecters voices/vegeta/vegeta_vectory-2.mp3",2.97],["charecters voices/vegeta/vegeta_vectory-3.mp3",3.38],["charecters voices/vegeta/vegeta_vectory-4.mp3",2.04],["charecters voices/vegeta/vegeta_vectory-5.mp3",1.88],["charecters voices/vegeta/vegeta_vectory-6.mp3",1.69],["charecters voices/vegeta/vegeta_vectory-7.mp3",5.01]]},"zoro":{"angry":[["charecters voices/zoro/zoro_angry.mp3",2.47],["charecters voices/zoro/zoro_angry-2.mp3",2.02],["charecters voices/zoro/zoro_angry-3.mp3",2.06],["charecters voices/zoro/zoro_angry-4.mp3",1.75],["charecters voices/zoro/zoro_angry-5.mp3",2.38],["charecters voices/zoro/zoro_angry-6.mp3",1.07],["charecters voices/zoro/zoro_angry-7.mp3",1.02],["charecters voices/zoro/zoro_angry-8.mp3",1.58],["charecters voices/zoro/zoro_angry-9.mp3",2.65],["charecters voices/zoro/zoro_angry-10.mp3",0.75],["charecters voices/zoro/zoro_angry-11.mp3",1.85],["charecters voices/zoro/zoro_angry-12.mp3",1.65],["charecters voices/zoro/zoro_angry-13.mp3",1.26],["charecters voices/zoro/zoro_angry-14.mp3",2.3],["charecters voices/zoro/zoro_angry-15.mp3",0.84],["charecters voices/zoro/zoro_angry-16.mp3",1.08],["charecters voices/zoro/zoro_angry-17.mp3",1.28],["charecters voices/zoro/zoro_angry-18.mp3",1.57],["charecters voices/zoro/zoro_angry-19.mp3",1.8],["charecters voices/zoro/zoro_angry-20.mp3",0.49]],"happy":[["charecters voices/zoro/zoro_happy.mp3",0.66],["charecters voices/zoro/zoro_happy-2.mp3",0.52]],"line":[["charecters voices/zoro/zoro_line.mp3",3.57],["charecters voices/zoro/zoro_line-2.mp3",4.38]],"lose":[["charecters voices/zoro/zoro_lose.mp3",2.43],["charecters voices/zoro/zoro_lose-2.mp3",2.55],["charecters voices/zoro/zoro_lose-3.mp3",5.33]],"pain":[["charecters voices/zoro/zoro_pain.mp3",0.51],["charecters voices/zoro/zoro_pain-2.mp3",0.65],["charecters voices/zoro/zoro_pain-3.mp3",0.34],["charecters voices/zoro/zoro_pain-4.mp3",0.58],["charecters voices/zoro/zoro_pain-5.mp3",0.54],["charecters voices/zoro/zoro_pain-6.mp3",0.35],["charecters voices/zoro/zoro_pain-7.mp3",0.41],["charecters voices/zoro/zoro_pain-8.mp3",0.37],["charecters voices/zoro/zoro_pain-9.mp3",0.58],["charecters voices/zoro/zoro_pain-10.mp3",0.51],["charecters voices/zoro/zoro_pain-11.mp3",0.61],["charecters voices/zoro/zoro_pain-12.mp3",0.47],["charecters voices/zoro/zoro_pain-13.mp3",0.65],["charecters voices/zoro/zoro_pain-14.mp3",1.98]],"pick":[["charecters voices/zoro/zoro_pick.mp3",2.18],["charecters voices/zoro/zoro_pick-2.mp3",2.9],["charecters voices/zoro/zoro_pick-3.mp3",2.69],["charecters voices/zoro/zoro_pick-4.mp3",1.76],["charecters voices/zoro/zoro_pick-5.mp3",1.58],["charecters voices/zoro/zoro_pick-6.mp3",3.88],["charecters voices/zoro/zoro_pick-7.mp3",1.85],["charecters voices/zoro/zoro_pick-8.mp3",2.1],["charecters voices/zoro/zoro_pick-9.mp3",0.73],["charecters voices/zoro/zoro_pick-10.mp3",0.54],["charecters voices/zoro/zoro_pick-11.mp3",2.4]],"sad":[["charecters voices/zoro/zoro_sad.mp3",4.68]],"scared":[["charecters voices/zoro/zoro_scared.mp3",2.13],["charecters voices/zoro/zoro_scared-2.mp3",1.71],["charecters voices/zoro/zoro_scared-3.mp3",0.53]],"vectory":[["charecters voices/zoro/zoro_vectory.mp3",3.07],["charecters voices/zoro/zoro_vectory-2.mp3",4.25],["charecters voices/zoro/zoro_vectory-3.mp3",3.01],["charecters voices/zoro/zoro_vectory-4.mp3",1.58],["charecters voices/zoro/zoro_vectory-5.mp3",2.89],["charecters voices/zoro/zoro_vectory-6.mp3",3.02],["charecters voices/zoro/zoro_vectory-7.mp3",2.28],["charecters voices/zoro/zoro_vectory-8.mp3",0.8],["charecters voices/zoro/zoro_vectory-9.mp3",1.84],["charecters voices/zoro/zoro_vectory-10.mp3",0.94]]}};
-// the pose a character strikes when it is picked (everyone else: happy)
-var CHAR_PICK_POSE = { zoro:'angry', vegeta:'angry', goku:'angry', levi:'angry', conan:'cool' };
-function charPickPose(key){ return CHAR_PICK_POSE[key] || 'happy'; }
-// the pose in the final face-off (calm characters keep their cool)
-var CHAR_FACEOFF_POSE = { conan:'cool' };
+// seconds of every clip ("voices/<character>_<kind>-1..4.mp3", in the order of CHAR_KINDS; 0 = no such clip)
+var CHAR_VOICE_SEC = {
+  kenzo:[1.9,1.8,0.7,0.7,1.6,1.6,1.8,1.7,0.8,0.8,1.8,1.7,0.5,0.5,1.1,1.1,1.7,1.7,1.7,1.7,0.8,0.8,0.8,0.9,1.6,1.5,1.9,1.9,1.1,1.1,2,2.1],
+  kuroha:[2.1,2.1,2.3,2.3,2.3,2.4,2.1,2.2,2.3,2.4,2.4,2.2,1.1,1.1,1.8,1.8,2.1,2.2,1.8,1.7,0.7,0.6,0.9,0.9,2.5,2.4,1.8,1.8,2.1,2.2,1.4,1.4],
+  ryota:[1.7,1.7,1.6,1.6,2.1,2,2,1.9,2.3,2.1,1.4,1.3,1.4,1.3,1.7,1.7,2,1.5,1.6,1.7,1.2,1.2,1.5,1.4,2.2,2.2,1.6,1.6,1.9,2,2.6,2.5],
+  raiki:[1.2,1.2,1.5,1.5,1.9,2,2.2,2.3,1.8,1.8,1.7,1.6,1.9,1.9,1.1,1.1,1.4,1.6,1.4,1.5,0.7,0.6,0.6,0.7,1.6,1.8,1.6,1.6,2,2,2.2,2.2],
+  yahiro:[1.8,1.8,1.6,1.6,2.4,2.4,2,1.9,1.9,1.9,1.7,0,1.9,1.9,1.6,1.6,1.9,2,1.8,1.7,0.5,0.5,1.6,1.7,1.9,2.1,1.5,1.7,1,1,1.8,1.8],
+  shoma:[1.5,1.4,1.2,1.1,2.3,2.5,2.6,2.6,1.9,1.7,2.1,2,1.3,1.3,1.4,1.4,1.7,1.6,1.4,1.6,0.5,0.5,0.9,0.9,1.5,1.4,1.9,2,1.9,1.7,2.3,2.3],
+  akaya:[1.4,1.4,1.3,1.3,2.1,2.2,2,2.1,1.6,1.4,1.8,1.8,1.2,1.2,1.6,1.6,2,2,2.1,2,0.6,0.5,0.6,0.5,2.4,2.4,2.4,2.3,2.5,2.6,2.1,2.1],
+  kageto:[1.4,1.4,1.5,1.5,1.4,1.4,1.4,1.4,1,1.1,1.7,1.5,0.7,0.8,0.7,0.7,1.5,1.5,1.7,1.7,0.7,0.8,0.6,0.8,1.6,1.5,1.2,1.2,1.3,1.2,1.7,1.7],
+  ginji:[1.7,1.7,1.8,1.8,2,2.1,2,2,1.4,1.4,2.5,2.6,1.2,1.1,1.1,1.1,2,2.2,1.8,1.5,0.5,0.6,1.6,1.4,1.8,1.9,2.1,1.9,2.1,2,1.8,1.7],
+  reiji:[1.7,1.7,2.1,2.1,1.6,1.6,1.9,1.9,2.1,2.2,1.9,1.8,0.9,0.9,0.9,0.8,1.6,1.5,1.5,1.3,0.9,0.7,2.4,2.3,1.8,1.9,1.9,1.9,2,2,1.6,1.6],
+  naoki:[1.4,1.4,2.2,2.2,1.9,2,1.9,2.1,1.4,1.3,1.7,1.7,1.3,1.3,1.5,1.4,2,1.8,1.7,1.8,0.6,0.7,1.5,1.3,1.8,1.7,1.7,1.8,1.6,1.5,1.4,1.4],
+  kishiro:[1.7,1.7,1.8,1.9,1.5,1.5,1.9,1.8,1.6,1.6,1.6,1.7,1,1,1.9,1.8,1.7,1.6,1.7,1.6,0.8,0.6,1.4,1.5,0.9,0.9,1.7,1.5,1.9,1.8,2,1.9],
+  arashi:[1.4,1.4,1.6,1.6,2.1,2.2,1.9,2.1,1.3,1.2,1.7,1.8,1.9,1.8,1.4,1.6,1.9,1.6,1.5,1.6,1.1,1.1,1.3,1.3,2.1,2.2,2.3,2.5,2,2.1,1.6,1.7],
+  hoshimi:[1.9,1.9,2.4,2.4,2.4,2.4,2.2,2.2,2.5,2.5,2.2,2.3,2,2,1.8,1.8,1.5,1.9,2.2,2.1,0.5,0.7,1.4,1.4,1.7,1.6,2.2,2.2,1.9,1.9,1.8,1.9],
+  sayuri:[1.4,1.5,1.8,1.9,2,2.1,1.6,1.6,2,2,2,2,1.2,1.1,1.8,1.8,1.6,1.5,1.6,1.7,0.9,0.9,1.4,1.3,1.6,1.6,2,1.9,1.9,1.8,2.1,2.1],
+  momiji:[1.9,1.8,2.5,2.4,2,2,2.4,2.4,1.9,2,2.2,2.2,2,1.8,1.9,1.8,1.8,2,1.8,1.8,0.6,0.6,0.7,0.8,1.9,1.9,2.1,2,2.1,2.1,1.8,1.9],
+  hayami:[1.3,1.4,1.9,1.9,2,1.9,1.9,1.9,1.9,1.9,1.8,1.7,1.4,1.4,1.1,1.1,1.7,2,2.5,2,0.7,0.8,1.4,1.4,1.8,1.7,1.7,1.7,1.7,1.7,1.6,1.6],
+  misaki:[2.2,2.3,1.8,1.8,2.1,2.1,1.8,1.9,2,2,2.3,2.2,1.2,1.2,1.5,1.5,1.9,1.8,1.8,1.6,0.9,0.7,1.4,1.4,2.1,2.1,1.8,1.9,1.7,1.6,1.9,1.9],
+  hibiki:[1.4,1.3,1.9,1.8,1.9,1.9,2,1.9,1.8,1.7,1.7,1.5,1.7,1.7,1.1,1.1,2.3,1.9,2.3,2.1,0.7,0.6,0.6,0.6,2,2,1.6,1.6,2.2,2.1,1.6,1.8],
+  rikka:[1.6,1.6,1.8,1.9,1.7,1.8,2.1,2,2,1.9,2.1,2.1,1,1,1.7,1.7,1.4,1.2,1.8,1.6,0.8,0.7,1.7,1.7,1.9,2,1.9,1.9,1.7,1.8,1.6,1.6]
+};
+var CHAR_VOICES = {};
+CHAR_KEYS.forEach(function(k){
+  CHAR_VOICES[k] = {};
+  CHAR_KINDS.forEach(function(kind, j){
+    CHAR_VOICES[k][kind] = [1,2,3,4].map(function(n){ return ['voices/'+k+'_'+kind+'-'+n+'.mp3', CHAR_VOICE_SEC[k][j*4 + n - 1]]; }).filter(function(c){ return c[1] > 0; });
+  });
+});
+// Clips 1 and 2 are two readings of the first sentence, 3 and 4 of the second. Every sentence has its own two
+// pictures (1, 2 or 3, 4): one of them is picked at random each time it is said.
+function voiceImg(path){
+  var m = /([a-z]+_[a-z]+)-(\d)\.mp3$/.exec(path), f = m && m[1] + '-' + ((m[2] > 2 ? 3 : 1) + (Math.random() < .5 ? 0 : 1));
+  return f && CHAR_BOX[f] ? f : null;
+}
+// ---- the picture follows the voice ----
+// while a character speaks (on the display or on the player's phone) both show the picture of that sentence
+var charSay = {}, charPickImg = {};      // player id -> { img, kind, until }; character -> the picture of its last pick line
+var CHAR_SAY_STATE = { lose:'fallen' };   // (every other kind is a pose of the same name)
+function charSayStart(pid, img, ms){
+  var m = /^([a-z]+)_([a-z]+)-\d$/.exec(img || ''); if(!m || !CHAR_BOX[img]) return;
+  charSay[pid] = { img:img, key:m[1], kind:m[2], until:Date.now() + ms };
+  if(m[2] === 'pick') charPickImg[m[1]] = img;
+}
+function charSayNow(pid, key){ var s = charSay[pid]; return s && s.key === key && Date.now() < s.until ? s : null; }
+function charSayApply(o, pid, key){   // (o.lock: at the gun and after it the elimination has its own pictures)
+  var s = o.lock ? null : charSayNow(pid, key);
+  if(s){ o.state = CHAR_SAY_STATE[s.kind] || s.kind; o.file = s.img; }
+  return o;
+}
+// a character standing on a game's board: the same picture stays until the pose or the voice changes
+function charPiece(ch, pid, key, pose){
+  var s = charSayNow(pid, key), st = s ? (CHAR_SAY_STATE[s.kind] || s.kind) : pose, f = s ? s.img : (ch._st === st && ch._key === key ? ch._img : charFile(key, st, true));
+  ch._st = st; ch._key = key;
+  if(ch._img !== f){ ch._img = f; ch.innerHTML = charImgHtml(key, st, false, f); }
+}
+// the pose a character strikes when it is picked
+function charPickPose(key){ return 'pick'; }
+// the pose in the final face-off (everyone else: angry)
+var CHAR_FACEOFF_POSE = {};
 function charFaceoffPose(key){ return CHAR_FACEOFF_POSE[key] || 'angry'; }
 function voiceUrl(p){ return ASSET_BASE + encodeURI(p); }
 var voiceLast = {};
@@ -9232,7 +9295,7 @@ function voiceChoose(key, kind, maxDur){
   var options = pool.length > 1 ? pool.filter(function(v){ return v[0] !== voiceLast[id]; }) : pool;
   var v = options[Math.floor(Math.random()*options.length)];
   voiceLast[id] = v[0];
-  return { url: voiceUrl(v[0]), dur: v[1] };
+  return { url: voiceUrl(v[0]), dur: v[1], img: voiceImg(v[0]) };
 }
 // the clips are fetched (small, compressed) once and decoded only when played
 var voiceData = {};
@@ -9276,15 +9339,21 @@ function hostVoice(pid, key, kind, o, clip){
   var v = clip || voiceChoose(key, kind, o.maxDur);
   if(!v) return 0;
   var ms = v.dur*1000, now = Date.now();
+  var conn = app.connections.filter(function(c){ return c.playerId === pid && c.open; })[0];
+  var show = function(){   // its picture, here and on that player's phone
+    if(!v.img) return;
+    charSayStart(pid, v.img, ms + 250);
+    if(conn && conn.open){ try{ conn.send({t:'char-say', img:v.img, ms:ms + 250}); }catch(e){} }
+  };
   if(o.display){
     var at = Math.max(now, dispVoiceUntil);
     dispVoiceUntil = at + ms + 150;
-    if(at > now) setTimeout(function(){ voicePlayNow(v.url); }, at - now); else voicePlayNow(v.url);
+    if(at > now) setTimeout(function(){ show(); voicePlayNow(v.url); }, at - now); else { show(); voicePlayNow(v.url); }
     return ms + (at - now);
   }
-  if(dispVoiceFree()){ dispVoiceUntil = now + ms + 150; voicePlayNow(v.url); return ms; }
+  if(dispVoiceFree()){ dispVoiceUntil = now + ms + 150; show(); voicePlayNow(v.url); return ms; }
   if(o.noPhone) return 0;
-  var conn = app.connections.filter(function(c){ return c.playerId === pid && c.open; })[0];
+  show();
   if(conn){ try{ conn.send({t:'char-voice', url:v.url}); }catch(e){} }
   return ms;
 }
@@ -9452,8 +9521,7 @@ function hostInterStartReady(sig){
   broadcastState();
   addTimer(setTimeout(function(){ hostInterStartActive(sig); }, 300 + INTER_READY_MS));
 }
-// Final face-off of the round: the last two come in one after the other, fired up (Conan
-// keeps his cool), each saying something - then VS - then the countdown.
+// Final face-off of the round: the last two come in one after the other, fired up, each saying something - then VS - then the countdown.
 function hostInterFaceoff(sig){
   var g = app.game, it = g.inter;
   var ps = it.alive.map(findPlayer).filter(function(p){ return p && CHARS[p.character]; });
@@ -9463,7 +9531,7 @@ function hostInterFaceoff(sig){
     var pose = charFaceoffPose(p.character);
     var v = voiceChoose(p.character, pose === 'angry' ? 'angry' : 'pick', 4.5);
     var ms = v ? Math.min(v.dur*1000, 4500) : 1200;
-    items.push({ id:p.id, pose:pose, img:charFile(p.character, pose, true), at:t });
+    items.push({ id:p.id, pose:pose, img:(v && v.img) || charFile(p.character, pose, true), at:t });
     (function(pid, key, clip, delay){
       addTimer(setTimeout(function(){ if(g.phase === 'inter-final' && interSignature(it) === sig && clip) hostVoice(pid, key, '', {display:true}, clip); }, delay));
     })(p.id, p.character, v, t);
@@ -9586,6 +9654,7 @@ function hostInterCloseInner(sig){
   it.elim = { id:victim, at:syncedNow(), shotAt:syncedNow()+wait, tie:lows.length>1, key:sig+'|'+victim };
   var lose = vk ? voiceChoose(vk, 'lose', 6) : null;
   interElimVoice = { key:it.elim.key, scared:scared, lose:lose };
+  it.elim.img = { scared:scared && scared.img, lose:lose && lose.img };
   it.roundWin = null;
   if(it.alive.length === 1){
     // the full round is over: after the shot and the loser's voice, a moment for the one who
@@ -9593,7 +9662,7 @@ function hostInterCloseInner(sig){
     var wid = it.alive[0], wpp = findPlayer(wid), wk = wpp && CHARS[wpp.character] ? wpp.character : null;
     var vic = wk ? voiceChoose(wk, 'vectory', 6) : null;
     var rwAt = it.elim.shotAt + 150 + Math.max(1200, (lose ? lose.dur*1000 : 0) + 400);
-    it.roundWin = { id:wid, at:rwAt, until: rwAt + 600 + (vic ? vic.dur*1000 : 1500) + 900 };
+    it.roundWin = { id:wid, img:vic && vic.img, at:rwAt, until: rwAt + 600 + (vic ? vic.dur*1000 : 1500) + 900 };
     if(vic) addTimer(setTimeout(function(){
       if(app.game && app.game.inter === it && it.roundWin && it.roundWin.id === wid) hostVoice(wid, wk, '', {display:true}, vic);
     }, rwAt + 600 - syncedNow()));
@@ -9639,6 +9708,7 @@ function hostInterNext(){
   var wp = findPlayer(g.winnerId);
   if(wp && CHARS[wp.character]){
     var wv = voiceChoose(wp.character, 'vectory', 7), lead = 700;
+    g.celebration.img = wv && wv.img;
     g.celebration.introUntil = syncedNow() + lead + (wv ? wv.dur*1000 : 1500) + 600;
     if(wv) setTimeout(function(){ hostVoice(wp.id, wp.character, '', {display:true}, wv); }, lead);
   }
@@ -9696,6 +9766,7 @@ function hostCvNextGun(sig){
   it.innerScores = {};
   it.elim = { id:victim, at:syncedNow(), shotAt:syncedNow()+wait, tie:false, key:sig+'|'+victim };
   interElimVoice = { key:it.elim.key, scared:scared, lose:lose };
+  it.elim.img = { scared:scared && scared.img, lose:lose && lose.img };
   it.roundWin = null;
   if(it.alive.length <= 1){                 // that was the last one: the round is won
     hostInterRoundWin(it, lose);
@@ -9728,7 +9799,7 @@ function hostInterRoundWin(it, lose){
   if(!wid) return;
   var vic = wk ? voiceChoose(wk, 'vectory', 6) : null;
   var rwAt = it.elim.shotAt + 150 + Math.max(1200, (lose ? lose.dur*1000 : 0) + 400);
-  it.roundWin = { id:wid, at:rwAt, until: rwAt + 600 + (vic ? vic.dur*1000 : 1500) + 900 };
+  it.roundWin = { id:wid, img:vic && vic.img, at:rwAt, until: rwAt + 600 + (vic ? vic.dur*1000 : 1500) + 900 };
   if(vic) addTimer(setTimeout(function(){
     if(app.game && app.game.inter === it && it.roundWin && it.roundWin.id === wid) hostVoice(wid, wk, '', {display:true}, vic);
   }, rwAt + 600 - syncedNow()));
@@ -9835,6 +9906,7 @@ function hostKeysNextGun(sig){
   var wait = Math.max(INTER_ELIM_SHOT_MS, scared ? 250 + Math.min(scared.dur, 4)*1000 + 300 : 0);
   it.elim = { id:victim, at:syncedNow(), shotAt:syncedNow()+wait, tie:false, key:sig+'|'+victim };
   interElimVoice = { key:it.elim.key, scared:scared, lose:lose };
+  it.elim.img = { scared:scared && scared.img, lose:lose && lose.img };
   if(!it.elimQueue.length && it.alive.length <= 1){   // the last of them, and one is left: round won
     hostInterRoundWin(it, lose);
     hostInterFinishRound(true);
@@ -9952,7 +10024,7 @@ function renderKeysDisplay(g, it){
 function keysCharState(it, id, now){
   var K = it.keys, r = K && K.picks && K.result && K.result[id], t = now - (K ? K.revealAt : 0);
   if(!r || t < 900) return 'normal';
-  if(r.fell) return t < 1700 ? 'scared' : 'sad';
+  if(r.fell) return t < 1400 ? 'scared' : 'pain';
   if(r.gain > 0) return t >= 1500 ? 'happy' : 'normal';
   return 'sad';
 }
@@ -10641,6 +10713,7 @@ function fallNextGun(sig){
   var wait = Math.max(INTER_ELIM_SHOT_MS, scared ? 250 + Math.min(scared.dur, 4)*1000 + 300 : 0);
   it.elim = { id:victim, at:syncedNow(), shotAt:syncedNow()+wait, tie:false, key:sig+'|'+victim };
   interElimVoice = { key:it.elim.key, scared:scared, lose:lose };
+  it.elim.img = { scared:scared && scared.img, lose:lose && lose.img };
   broadcastState();
   var key = it.elim.key;
   addTimer(setTimeout(function(){
@@ -10803,8 +10876,9 @@ var CRASH_ITEMS = { rocket:'🚀', shoe:'👟', mine:'🧨', lock:'🔒', wand:'
 var CRASH_WEIGHT = { rocket:12, shoe:10, mine:10, lock:8, wand:8, bolt:7, shield:8, clock:5, arrow:10, bang:8, quest:10 };
 var CRASH_HELD = { rocket:true, mine:true, bolt:true };
 // each character's colour (a little lighter where the given one disappears on a dark floor)
-var CRASH_COLORS = { luffy:'#c41e3a', zoro:'#6a994e', naruto:'#e36414', sakura:'#f26a8d', kakashi:'#a9b4bf', goku:'#ffd000',
-  vegeta:'#2563c9', conan:'#4cc9f0', haibara:'#99582a', kaito_kid:'#6a11b0', levi:'#197278', mikasa:'#e7bc91', killua:'#a06cd5' };
+var CRASH_COLORS = { kenzo:'#c1121f', kuroha:'#7b2cbf', ryota:'#b388eb', raiki:'#ffe14d', yahiro:'#d4a373', shoma:'#2563eb', akaya:'#ff5a36',
+  kageto:'#6b7785', ginji:'#a0622d', reiji:'#8ecdf0', naoki:'#00d9ff', kishiro:'#c3cad3', arashi:'#3f8efc', hoshimi:'#d9a7ff',
+  sayuri:'#e0526e', momiji:'#ff8c1a', hayami:'#2ec4b6', misaki:'#a3264a', hibiki:'#ff3d9a', rikka:'#eaf6ff' };
 var CRASH_SPARE = ['#ff006e','#3a86ff','#8ac926','#ff9f1c','#00b4d8','#c77dff'];
 var CRASH_DIRS = { u:[-1,0], d:[1,0], l:[0,-1], r:[0,1] };
 var CRASH_ARROW = ['u','r','d','l'];
@@ -11104,6 +11178,7 @@ function crashNextGun(sig){
   var wait = Math.max(INTER_ELIM_SHOT_MS, scared ? 250 + Math.min(scared.dur, 4)*1000 + 300 : 0);
   it.elim = { id:victim, at:syncedNow(), shotAt:syncedNow()+wait, tie:false, key:sig+'|'+victim };
   interElimVoice = { key:it.elim.key, scared:scared, lose:lose };
+  it.elim.img = { scared:scared && scared.img, lose:lose && lose.img };
   if(!it.elimQueue.length){                                     // the last one: the round is decided
     if(it.alive.length === 1) hostInterRoundWin(it, lose);
     hostInterFinishRound(true);
@@ -11171,9 +11246,10 @@ function renderCrashDisplay(g, it){
     e.style.left = crashPct(pos.c); e.style.top = crashPct(pos.r); e.style.zIndex = 10 + Math.round(pos.r*10);
     e.style.setProperty('--pc', p.color);
     e.children[1].style.transform = 'translateY(' + (-pos.hop*38).toFixed(1) + '%)';
-    var stun = now < p.stunUntil, pose = stun ? 'sad' : 'normal';
+    var stun = now < p.stunUntil, pose = stun ? 'pain' : 'normal';
     var ch = e.children[1].firstChild;
-    if(ch._pose !== pose){ ch._pose = pose; ch.innerHTML = key ? charImgHtml(key, pose, false) : '<span class="cr-ini">'+escapeHtml(pl ? pl.name.charAt(0) : '?')+'</span>'; }
+    if(key) charPiece(ch, id, key, pose);
+    else if(ch._pose !== pose){ ch._pose = pose; ch.innerHTML = '<span class="cr-ini">'+escapeHtml(pl ? pl.name.charAt(0) : '?')+'</span>'; }
     var over = (p.held ? '<span class="cr-held">'+CRASH_ITEMS[p.held]+'</span>' : '') + (now < p.shieldUntil ? '<span>🛡️</span>' : '') +
       (now < p.shoeUntil ? '<span>👟</span>' : '') + (now < p.lockUntil ? '<span>🔒</span>' : '') + (stun ? '<span class="cr-stun">💫</span>' : '');
     var ov = e.children[1].lastChild;
@@ -11210,7 +11286,7 @@ function crashCharState(it, id, now){
   var C = it.crash;
   if(!C) return 'normal';
   var e = C.eff && C.eff[id];                  // (the same on the display and on the phones)
-  if(e && now < e[0]) return 'sad';
+  if(e && now < e[0]) return 'pain';
   var H = crashHost;
   if(C.mode === 'elim' && it.alive.length > 1 && C.end && now >= C.end - 5000 && now < C.end){
     var low = Math.min.apply(null, it.alive.map(function(x){ return C.points[x] || 0; }));
@@ -12160,7 +12236,7 @@ function snakeCharState(it, id, now){
   if(!S) return 'normal';
   if(S.done) return id === S.winner ? 'happy' : 'sad';
   var v = snakeView(S, id, now);
-  if(v.kind === 'ouch') return v.why === 'swap' ? 'normal' : 'fallen';
+  if(v.kind === 'ouch') return v.why === 'swap' ? 'normal' : 'pain';
   if(v.kind === 'slide') return 'angry';
   if(v.kind === 'climb') return 'happy';
   if(v.kind === 'fly') return v.up ? 'happy' : 'sad';
@@ -12179,7 +12255,7 @@ function snakeCharState(it, id, now){
 // the characters speak when their face changes: scared, happy, sad, pain (knocked down);
 // angry (sliding down a snake) shows without a word. Hops in between don't count as a change,
 // so someone still near the same snake after a small throw stays quiet.
-var SNAKE_VOICE = { scared:'scared', happy:'happy', sad:'sad', fallen:'pain' };
+var SNAKE_VOICE = { scared:'scared', happy:'happy', sad:'sad', pain:'pain' };
 var snakeVoice = { sig:null, last:{} };
 function snakeSay(pid, kind){
   var p = findPlayer(pid);
@@ -12372,7 +12448,8 @@ function renderSnakeDisplay(g, it){
     var over = (S.golden && S.turnPid === id && S.phase === 'roll') ? '🎲' : '';
     var ov = e.lastChild; if(ov._h !== over){ ov._h = over; ov.innerHTML = over ? '<span class="sn-gold-over">' + over + '</span>' : ''; }
     var pose = snakeCharState(it, id, now), ch = e.children[1];
-    if(ch._pose !== pose + (key || '')){ ch._pose = pose + (key || ''); ch.innerHTML = key ? charImgHtml(key, pose, false) : '<span class="cr-ini">'+escapeHtml(pl ? pl.name.charAt(0) : '?')+'</span>'; }
+    if(key) charPiece(ch, id, key, pose);
+    else if(ch._pose !== pose){ ch._pose = pose; ch.innerHTML = '<span class="cr-ini">'+escapeHtml(pl ? pl.name.charAt(0) : '?')+'</span>'; }
   });
   Object.keys(toks._m).forEach(function(k){ if(!seen[k]){ toks._m[k].remove(); delete toks._m[k]; } });
   snakeFxDraw(S, n, now, views);
@@ -12600,7 +12677,7 @@ function greedApply(it, id, code, forced){
       G.bust = { pid:id, code:code, at:syncedNow(), nums:P.nums.slice(), acts:P.acts.slice() };
       P.nums = []; P.acts = [];
       greedFxAdd(G, { type:'smash', pid:id, code:code, d:1300 });
-      greedMood(G, id, 'fallen', 2400);
+      greedMood(G, id, 'pain', 2400);
       playSound('card-error');
       return 'bust';
     }
@@ -12777,6 +12854,7 @@ function greedGun(it, id, cont){
   it.elimQueue = [];
   it.elim = { id:id, at:syncedNow(), shotAt:syncedNow() + wait, tie:false, key:sig + '|' + id, mid:true };
   interElimVoice = { key:it.elim.key, scared:scared, lose:lose };
+  it.elim.img = { scared:scared && scared.img, lose:lose && lose.img };
   broadcastState();
   var key = it.elim.key;
   greedLater(it, function(){
@@ -12989,7 +13067,7 @@ function greedCharState(it, id, now){
   if(G.t && G.t.pid === id && P.nums.length >= 5) return 'scared';
   return 'normal';
 }
-var GREED_VOICE = { scared:'scared', happy:'happy', sad:'sad', angry:'angry', fallen:'pain' };
+var GREED_VOICE = { scared:'scared', happy:'happy', sad:'sad', angry:'angry', pain:'pain' };
 var greedVoice = { sig:null, last:{} };
 function greedVoices(it, now){
   var G = it.greed, sig = interSignature(it), first = greedVoice.sig !== sig;
@@ -13364,7 +13442,7 @@ function interMoodNow(fx, pid){
   if(m.mood === 'happy') return age < 2200 ? 'happy' : null;
   if(m.mood === 'angry') return age < 2200 ? 'angry' : null;
   if(m.mood === 'sad') return age < 2200 ? 'sad' : null;
-  if(m.mood === 'pain') return age < 1000 ? 'sad' : null;
+  if(m.mood === 'pain') return age < 1000 ? 'pain' : null;
   return null;
 }
 function interDisplayCharState(p, g, it, now){
@@ -13372,9 +13450,9 @@ function interDisplayCharState(p, g, it, now){
   if(g.phase === 'inter-pick'){ o.state = charPickPose(p.character); o.still = true; return o; }
   var e = it.elim, shot = e && now >= e.shotAt;
   var out = it.out && it.out.some(function(x){ return x.id === p.id; });
-  if(e && e.id === p.id){ o.state = shot ? 'fallen' : 'scared'; o.hit = shot; return o; }
+  if(e && e.id === p.id){ o.state = shot ? 'fallen' : 'scared'; o.hit = shot; o.file = e.img && (shot ? e.img.lose : e.img.scared); o.lock = true; return o; }
   if(it.elimQueue && it.elimQueue.indexOf(p.id) >= 0){ o.state = 'scared'; return o; }   // waiting for the gun
-  if(out){ o.state = it.roundResults ? 'sad' : 'fallen'; o.dim = true; return o; }
+  if(out){ o.state = it.roundResults ? 'sad' : 'fallen'; o.dim = true; o.lock = true; return o; }
   if(!interPlayerAlive(it, p.id)){ o.dim = true; return o; }
   if(g.phase === 'inter-ready' || g.phase === 'inter-final'){ o.state = charFaceoffPose(p.character); return o; }   // fired up
   if(g.phase === 'inter-active'){
@@ -13424,9 +13502,9 @@ function syncCharSprites(){
       sp.el.style.width = r.width+'px'; sp.el.style.height = r.height+'px';
       sp.el.style.fontSize = Math.round(r.height*0.24)+'px';   // size of the emoji effects
     }
-    var o = interDisplayCharState(p, g, it, now);
+    var o = charSayApply(interDisplayCharState(p, g, it, now), pid, p.character);
     o.kx = (r.left + r.width/2) < cx ? -1 : 1;           // knocked away from the middle (the gun)
-    o.side = o.kx < 0 ? 'L' : 'R';                        // and facing the middle (the flip table)
+    o.side = o.kx < 0 ? 'L' : 'R';                        // and facing the middle
     charSetState(sp, o);
   });
   Object.keys(charSprites).forEach(function(pid){ if(!seen[pid]){ charSprites[pid].el.remove(); delete charSprites[pid]; } });
@@ -13531,9 +13609,9 @@ function renderRoundWin(g, it){
   if(!on) return;
   var p = findPlayer(w.id), key = p && CHARS[p.character] ? p.character : null;
   buildOnce(el, 'rw|'+interSignature(it), function(){
-    var f = key ? charFile(key, 'happy', true) : null;
+    var f = key ? (w.img || charFile(key, 'vectory', true)) : null;
     el.innerHTML = '<div class="rw-title">🏆 فائز الجولة '+it.roundNumber+'</div>' +
-      (key ? '<div class="rw-char"><img alt="" draggable="false" src="'+charFileUrl(f)+'" style="'+charImgCss(key, 'happy', f)+'"></div>' : '') +
+      (key ? '<div class="rw-char"><img alt="" draggable="false" src="'+charFileUrl(f)+'" style="'+charImgCss(key, 'vectory', f)+'"></div>' : '') +
       '<div class="rw-name">'+escapeHtml(p ? p.name : '')+'</div>' +
       '<div class="rw-sub">نجا من كل الإقصاءات'+(key ? ' — '+CHAR_NAMES[key] : '')+'</div>';
   });
@@ -13545,7 +13623,7 @@ function renderFaceoff(g, it){
     el.innerHTML = '<div class="fo-title">⚔️ المواجهة الأخيرة</div><div class="fo-row">' + f.items.map(function(x, i){
       var p = findPlayer(x.id), key = p && CHARS[p.character] ? p.character : null;
       return (i ? '<div class="fo-vs">VS</div>' : '') +
-        '<div class="fo-side fo-s'+i+'"><div class="fo-char">'+(key ? '<img alt="" draggable="false" src="'+charFileUrl(x.img)+'" style="'+charImgCss(key, x.pose, x.img)+charFlipCss(charImgCss(key, x.pose, x.img), charFlipFor(x.img, i ? 'R' : 'L'))+'">' : '')+'</div>' +
+        '<div class="fo-side fo-s'+i+'"><div class="fo-char">'+(key ? '<img alt="" draggable="false" src="'+charFileUrl(x.img)+'" style="'+charImgCss(key, x.pose, x.img)+charFlipCss(charImgCss(key, x.pose, x.img), charFlipFor(i ? 'R' : 'L'))+'">' : '')+'</div>' +
         '<div class="fo-name">'+escapeHtml(p ? p.name : '')+'</div><div class="fo-cname">'+(key ? CHAR_NAMES[key] : '')+'</div></div>';
     }).join('') + '</div>';
   });
@@ -13733,7 +13811,7 @@ function rcMoodNow(){
   if(rc.mood === 'happy') return age < 2200 ? 'happy' : null;
   if(rc.mood === 'angry') return age < 2200 ? 'angry' : null;      // overtaken (set by the display)
   if(rc.mood === 'sad') return age < 2200 ? 'sad' : null;
-  if(rc.mood === 'pain') return age < 1000 ? 'sad' : null;
+  if(rc.mood === 'pain') return age < 1000 ? 'pain' : null;
   return null;
 }
 // one press = one decision on the item in front of the player; animations never block input
@@ -13811,7 +13889,7 @@ function renderInterPick(g){
     els.interPick.innerHTML = '<div class="cp-title">اختر شخصيتك</div><div class="cp-grid">' + CHAR_KEYS.map(function(k){
       var o = owner[k], mine = o && o.id === app.myPlayerId;
       return '<button type="button" class="cp-card'+(mine?' mine':'')+(o && !mine?' taken':'')+'" data-key="'+k+'">' +
-        '<span class="cp-img">'+charImgHtml(k, mine ? charPickPose(k) : 'normal', false)+'</span>' +
+        '<span class="cp-img">'+charImgHtml(k, mine ? 'pick' : 'normal', false, mine && charPickImg[k])+'</span>' +
         '<span class="cp-name">'+CHAR_NAMES[k]+'</span>' +
         (o && !mine ? '<span class="cp-owner">'+escapeHtml(o.name)+'</span>' : '') + '</button>';
     }).join('') + '</div>';
@@ -13840,9 +13918,10 @@ var myCharSprite = null, interPhoneFx = {};
 function interPhoneCharState(g, it, alive, outEntry, hitNow, shotLanded){
   var o = { state:'normal', crown:false, dim:false, hit:false, kx:-1 };
   var now = syncedNow();
-  if(hitNow && !shotLanded){ o.state = 'scared'; return o; }
+  var gunImg = hitNow && it.elim && it.elim.id === app.myPlayerId && it.elim.img;
+  if(hitNow && !shotLanded){ o.state = 'scared'; o.file = gunImg && gunImg.scared; o.lock = true; return o; }
   if(it.elimQueue && it.elimQueue.indexOf(app.myPlayerId) >= 0){ o.state = 'scared'; return o; }
-  if(outEntry){ o.state = it.roundResults && !hitNow ? 'sad' : 'fallen'; o.hit = hitNow; return o; }
+  if(outEntry){ o.state = it.roundResults && !hitNow ? 'sad' : 'fallen'; o.hit = hitNow; o.file = gunImg && gunImg.lose; o.lock = true; return o; }
   if(!alive) return o;
   var me = findPlayer(app.myPlayerId);
   if(g.phase === 'inter-ready' || g.phase === 'inter-final'){ o.state = me ? charFaceoffPose(me.character) : 'angry'; return o; }
@@ -13885,7 +13964,7 @@ function renderMyChar(g, it, alive, outEntry, hitNow, shotLanded, box){
     sp = box._sprite = charMakeSprite(key, 'cs-phone');
     box.appendChild(sp.el);
   }
-  charSetState(sp, interPhoneCharState(g, it, alive, outEntry, hitNow, shotLanded));
+  charSetState(sp, charSayApply(interPhoneCharState(g, it, alive, outEntry, hitNow, shotLanded), app.myPlayerId, key));
   voicePrefetch(key);   // my voices are ready for when the display passes one to this phone
 }
 function renderInterPlayer(){
